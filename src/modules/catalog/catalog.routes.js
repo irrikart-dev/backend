@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import * as controller from './catalog.controller.js';
 import { validate } from '../../common/middlewares/validate.js';
+import { publicCache } from '../../common/middlewares/publicCache.js';
 import { authenticate, loadUser } from '../../common/middlewares/auth.js';
 import { listProductsSchema, productIdParamSchema } from './catalog.validation.js';
 
@@ -16,7 +17,7 @@ const router = Router();
  *     responses:
  *       200: { description: Categories }
  */
-router.get('/categories', controller.listCategories);
+router.get('/categories', publicCache(), controller.listCategories);
 
 /**
  * @openapi
@@ -27,7 +28,7 @@ router.get('/categories', controller.listCategories);
  *     responses:
  *       200: { description: Brands }
  */
-router.get('/brands', controller.listBrands);
+router.get('/brands', publicCache(), controller.listBrands);
 
 /**
  * @openapi
@@ -38,7 +39,7 @@ router.get('/brands', controller.listBrands);
  *     responses:
  *       200: { description: Banners }
  */
-router.get('/banners', controller.listBanners);
+router.get('/banners', publicCache(), controller.listBanners);
 
 /**
  * @openapi
@@ -66,7 +67,7 @@ router.get('/banners', controller.listBanners);
  *       200: { description: Paginated products }
  *       400: { description: Invalid query parameters }
  */
-router.get('/products', validate(listProductsSchema), controller.listProducts);
+router.get('/products', publicCache(), validate(listProductsSchema), controller.listProducts);
 
 /**
  * @openapi
