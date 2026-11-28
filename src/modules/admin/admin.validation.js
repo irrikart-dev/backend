@@ -31,6 +31,7 @@ export const productBodyFields = {
   // product exists, the /products/:id/images endpoints manage the gallery
   galleryUrls: z.array(z.string().min(1)).max(10).optional(),
   videoUrl: z.string().url().nullable().optional(),
+  manualUrl: z.string().url().nullable().optional(),
   features: z.array(z.string()).optional(),
   specs: z.array(specSchema).optional(),
   brandId: z.string().min(1).nullable().optional(),
@@ -66,6 +67,7 @@ export const updateProductSchema = z.object({
     stockQty: z.number().int().nonnegative().optional(),
     imageUrl: z.string().nullable().optional(),
     videoUrl: z.string().url().nullable().optional(),
+    manualUrl: z.string().url().nullable().optional(),
     features: z.array(z.string()).optional(),
     specs: z.array(specSchema).optional(),
     brandId: z.string().min(1).nullable().optional(),

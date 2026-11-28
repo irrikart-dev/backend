@@ -217,6 +217,8 @@ model Product {
   status      ProductStatus @default(PUBLISHED)
   // YouTube URL for the PDP media viewer's demo-video slot — optional, admin-set
   videoUrl    String?
+  // spec sheet / manual PDF (public storage URL) — one per product, replaced on re-upload
+  manualUrl   String?
   // prices are GST-inclusive; the rate (e.g. 5, 12, 18) splits the tax out on the
   // order summary and invoice. Null = not set yet, no tax line shown.
   gstRate     Decimal?      @db.Decimal(5, 2)

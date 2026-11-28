@@ -418,6 +418,7 @@ Note: price filters match on any variant, but a card's `price` shows the default
     "https://xyz.supabase.co/storage/v1/object/public/irrikart-uploads/products/kit-field.jpg"
   ],
   "videoUrl": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+  "manualUrl": "https://xyz.supabase.co/storage/v1/object/public/irrikart-uploads/products/kit-manual.pdf",
   "variants": [
     { "id": "cm2var0001drip0000000001", "sku": "DRIP-KIT-1AC", "size": "1 acre", "color": null, "unit": "piece", "price": 4999, "stockQty": 25, "available": 22, "packOf": null, "unitsPerPack": 1 },
     { "id": "cm2var0003drip0000000003", "sku": "DRIP-KIT-1AC-4", "size": null, "color": null, "unit": "carton", "price": 18999, "stockQty": 6, "available": 5, "packOf": { "id": "cm2var0001drip0000000001", "unit": "piece" }, "unitsPerPack": 4 }
@@ -451,6 +452,7 @@ Note: price filters match on any variant, but a card's `price` shows the default
 | `imageUrl` | string \| null | First image. Use it for cards |
 | `images` | string[] | Full gallery, ordered. `[]` if none |
 | `videoUrl` | string \| null | YouTube URL for the PDP media viewer |
+| `manualUrl` | string \| null | Product manual / spec sheet PDF. Open it externally |
 | `variants` | Variant[] | Every option, ordered. `variants[0]` is the default. A variant with `packOf` set is a **pack**: `unitsPerPack` of `packOf.unit` sold together at the pack's own `price` (label it e.g. "Carton · 4 pieces"). Its `stockQty` / `available` are whole packs. Cart and order it by its own `id` like any variant |
 | `tagline`, `description` | string | `""` when unset |
 | `features` | string[] | Bullet points |

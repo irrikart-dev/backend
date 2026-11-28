@@ -358,11 +358,12 @@ export default {
   async deleteProduct(id) {
     const existing = await prisma.product.findUnique({
       where: { id },
-      select: { images: { select: { url: true } } },
+      select: { manualUrl: true, images: { select: { url: true } } },
     });
     if (!existing) return { notFound: true };
     await prisma.product.delete({ where: { id } });
-    return { imageUrls: existing.images.map((i) => i.url) };
+    // the manual PDF is cleaned up alongside the photos
+    return { imageUrls: [...existing.images.map((i) => i.url), existing.manualUrl].filter(Boolean) };
   },
 
   // ---- stats ----

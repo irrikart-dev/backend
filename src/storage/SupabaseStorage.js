@@ -30,6 +30,27 @@ export class SupabaseStorage extends Storage {
     return { key, url: urlData.publicUrl };
   }
 
+  // a URL the browser PUTs the file to directly (valid 2h), skipping our API — Vercel
+  // rejects API requests over 4.5MB, so large files can't go through it. Nothing checks
+  // what lands there, so callers verify size/type with info().
+  async createUploadUrl(key) {
+    await this.#ready;
+
+    const { data, error } = await supabaseAdmin.storage.from(BUCKET).createSignedUploadUrl(key);
+    if (error) throw new AppError(`Could not start upload: ${error.message}`, 502);
+
+    const { data: urlData } = supabaseAdmin.storage.from(BUCKET).getPublicUrl(key);
+    return { uploadUrl: data.signedUrl, url: urlData.publicUrl };
+  }
+
+  // { size, contentType } of a stored object; null if it's missing or not in this bucket
+  async info(keyOrUrl) {
+    await this.#ready;
+    const { data, error } = await supabaseAdmin.storage.from(BUCKET).info(this.#resolveKey(keyOrUrl));
+    if (error) return null;
+    return { size: data.size, contentType: data.contentType };
+  }
+
   async download(key) {
     await this.#ready;
     const path = this.#resolveKey(key);

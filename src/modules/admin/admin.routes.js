@@ -92,6 +92,8 @@ router.use(['/staff', '/customers', '/coupons', '/notifications'], authorize('AD
  *       403: { description: Not an admin }
  */
 router.post('/uploads/image', imageUpload, controller.uploadImage);
+// product manual / spec sheet: returns { uploadUrl, url }; the browser PUTs the PDF to uploadUrl
+router.post('/uploads/pdf', controller.createPdfUpload);
 
 /**
  * @openapi

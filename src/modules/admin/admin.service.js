@@ -14,6 +14,11 @@ export async function uploadImage({ buffer, mimeType, folder = 'products' }) {
   return { url, path: key };
 }
 
+/** Signed URL for the dashboard to upload a product manual PDF straight to storage. */
+export function createPdfUploadUrl() {
+  return storage.createUploadUrl(`products/${randomUUID()}.pdf`);
+}
+
 /** Deletes a file from storage given its public URL. Best-effort: an orphaned blob is a cleanup job, not a reason to fail the product/category write. */
 export async function deleteImage(url) {
   await storage.delete(url);

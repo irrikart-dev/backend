@@ -1,8 +1,18 @@
 import repository from './catalog.repository.js';
 import * as inventoryService from '../inventory/inventory.service.js';
 import { deleteImage } from '../admin/admin.service.js';
+import { storage } from '../../storage/index.js';
 import { slugify } from '../../common/utils/slugify.js';
 import { BadRequestError, NotFoundError, ConflictError, ForbiddenError } from '../../common/errors/AppError.js';
+
+// the browser uploads the manual straight to storage, so its type and size are checked here
+const MAX_MANUAL_BYTES = 10 * 1024 * 1024;
+async function assertManual(url) {
+  const info = await storage.info(url);
+  if (!info || info.contentType !== 'application/pdf' || info.size > MAX_MANUAL_BYTES) {
+    throw new BadRequestError('The manual must be a PDF of up to 10MB uploaded here');
+  }
+}
 
 async function uniqueSlug(base) {
   let slug = base;
@@ -103,6 +113,7 @@ function toProductDto(p) {
     // which the public `images` array (just URLs) deliberately doesn't expose.
     galleryImages: (p.images ?? []).map((i) => ({ id: i.id, url: i.url, position: i.position })),
     videoUrl: p.videoUrl ?? null,
+    manualUrl: p.manualUrl ?? null,
     // GST already included in price, e.g. 18 — null until set
     gstRate: p.gstRate == null ? null : Number(p.gstRate),
     hsnCode: p.hsnCode ?? null,
@@ -405,6 +416,7 @@ export async function getProduct(id, { vendorId } = {}) {
 }
 
 export async function createProduct(input) {
+  if (input.manualUrl) await assertManual(input.manualUrl);
   const slug = input.slug ? await uniqueSlug(slugify(input.slug)) : await uniqueSlug(slugify(input.name));
   const sku = input.sku ? await uniqueSku(input.sku) : await uniqueSku(slugify(input.name).toUpperCase().slice(0, 20));
 
@@ -422,6 +434,7 @@ export async function createProduct(input) {
       inStock: input.inStock ?? true,
       status: input.status ?? 'PUBLISHED',
       videoUrl: input.videoUrl ?? null,
+      manualUrl: input.manualUrl ?? null,
       gstRate: input.gstRate ?? null,
       hsnCode: input.hsnCode ?? null,
       source: 'admin',
@@ -452,6 +465,7 @@ export async function updateProduct(id, input, { vendorId } = {}) {
   if (!before) throw new NotFoundError('Product not found');
   if (vendorId && before.vendorId !== vendorId) throw new ForbiddenError('Not your product');
 
+  if (input.manualUrl && input.manualUrl !== before.manualUrl) await assertManual(input.manualUrl);
   // first, so a stock value below what's reserved rejects the edit before anything is saved
   if (input.stockQty !== undefined) await setStock(id, input.stockQty);
 
@@ -468,6 +482,7 @@ export async function updateProduct(id, input, { vendorId } = {}) {
       ...(input.inStock !== undefined ? { inStock: input.inStock } : {}),
       ...(input.status !== undefined ? { status: input.status } : {}),
       ...(input.videoUrl !== undefined ? { videoUrl: input.videoUrl } : {}),
+      ...(input.manualUrl !== undefined ? { manualUrl: input.manualUrl } : {}),
       ...(input.gstRate !== undefined ? { gstRate: input.gstRate } : {}),
       ...(input.hsnCode !== undefined ? { hsnCode: input.hsnCode } : {}),
     },
@@ -493,6 +508,10 @@ export async function updateProduct(id, input, { vendorId } = {}) {
   const oldImageUrl = before.images?.[0]?.url;
   if (input.imageUrl !== undefined && oldImageUrl && oldImageUrl !== input.imageUrl) {
     await deleteImage(oldImageUrl);
+  }
+  // a new (or removed) manual replaces the old file in storage
+  if (input.manualUrl !== undefined && before.manualUrl && before.manualUrl !== input.manualUrl) {
+    await deleteImage(before.manualUrl);
   }
 
   return toProductDto(row);

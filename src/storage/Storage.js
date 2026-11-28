@@ -15,4 +15,12 @@ export class Storage {
   async exists(key) {
     throw new Error('exists() must be implemented');
   }
+
+  async createUploadUrl(key) {
+    throw new Error('createUploadUrl() must be implemented');
+  }
+
+  async info(keyOrUrl) {
+    throw new Error('info() must be implemented');
+  }
 }

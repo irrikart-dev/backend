@@ -35,6 +35,7 @@ router.patch('/products/:id', validate(updateProductSchema), controller.updateMy
 router.delete('/products/:id', controller.deleteMyProduct);
 // same upload as /admin/uploads/image — vendors need it for their own product photos
 router.post('/uploads/image', imageUpload, adminController.uploadImage);
+router.post('/uploads/pdf', adminController.createPdfUpload);
 
 router.get('/orders', controller.listMyOrders);
 router.get('/orders/:id', controller.getMyOrder);
