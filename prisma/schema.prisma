@@ -710,8 +710,10 @@ model Review {
   product     Product      @relation(fields: [productId], references: [id])
   userId      String
   user        User         @relation(fields: [userId], references: [id])
-  orderItemId String       @unique // gates review to a delivered purchase, one review per item
-  orderItem   OrderItem    @relation(fields: [orderItemId], references: [id])
+  // the reviewer's first paid purchase of this product, if any — drives the
+  // "Bought 2 months ago" label. Anyone signed in can review; null = not a buyer.
+  orderItemId String?      @unique
+  orderItem   OrderItem?   @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
   rating      Int
   comment     String?
   status      ReviewStatus @default(PENDING)
@@ -719,6 +721,8 @@ model Review {
 
   // product page: approved reviews, newest first
   @@index([productId, status, createdAt])
+  // one review per user per product
+  @@unique([productId, userId])
 }
 
 // ============================================================

@@ -15,8 +15,21 @@ export default {
     });
   },
 
-  findByOrderItemId(orderItemId) {
-    return prisma.review.findUnique({ where: { orderItemId } });
+  productExists(productId) {
+    return prisma.product.findUnique({ where: { id: productId }, select: { id: true } });
+  },
+
+  // the caller's first paid purchase of the product — the review's "Bought …" label
+  findFirstPaidOrderItem(userId, productId, statuses) {
+    return prisma.orderItem.findFirst({
+      where: { variant: { productId }, order: { userId, status: { in: statuses } } },
+      orderBy: { order: { createdAt: 'asc' } },
+      select: { id: true },
+    });
+  },
+
+  findForUserAndProduct(userId, productId) {
+    return prisma.review.findFirst({ where: { userId, productId }, select: { id: true } });
   },
 
   create({ productId, userId, orderItemId, rating, comment, status }) {
@@ -47,7 +60,10 @@ export default {
     return prisma.review.findMany({
       where: { productId, status: 'APPROVED' },
       orderBy: { createdAt: 'desc' },
-      include: { user: { select: { name: true } } },
+      include: {
+        user: { select: { name: true } },
+        orderItem: { select: { order: { select: { createdAt: true } } } },
+      },
     });
   },
 

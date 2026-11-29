@@ -1,46 +1,68 @@
 import repository from './reviews.repository.js';
-import { BadRequestError, ConflictError, NotFoundError } from '../../common/errors/AppError.js';
+import { ConflictError, NotFoundError } from '../../common/errors/AppError.js';
 
-// A review is gated to a paid order, not specifically a *delivered* one —
-// there's no shipment-status pipeline driving orders past CONFIRMED yet
-// (that's the Shiprocket integration, not built), so requiring DELIVERED
-// would make this feature permanently unreachable. Revisit once shipment
-// tracking is real.
+// Orders that count as a purchase for the "Bought …" label: paid, not
+// necessarily delivered — there's no shipment-status pipeline driving orders
+// past CONFIRMED yet (Shiprocket, not built).
 const REVIEWABLE_ORDER_STATUSES = ['CONFIRMED', 'PACKED', 'SHIPPED', 'DELIVERED'];
 
+// Coarse on purpose: other shoppers see roughly how long the reviewer has had
+// it, never the order date.
+export function boughtAgo(purchasedAt, now = new Date()) {
+  const days = Math.floor((now - purchasedAt) / 86_400_000);
+  if (days < 1) return 'Bought today';
+  if (days < 30) return days === 1 ? 'Bought a day ago' : `Bought ${days} days ago`;
+  if (days < 365) {
+    const months = Math.min(11, Math.floor(days / 30));
+    return months === 1 ? 'Bought a month ago' : `Bought ${months} months ago`;
+  }
+  const years = Math.floor(days / 365);
+  return years === 1 ? 'Bought a year ago' : `Bought ${years} years ago`;
+}
+
 function toReviewDto(review) {
+  const purchasedAt = review.orderItem?.order.createdAt;
   return {
     id: review.id,
     rating: review.rating,
     comment: review.comment,
     createdAt: review.createdAt,
-    userName: review.user?.name ?? 'Verified buyer',
+    userName: review.user?.name ?? 'IrriKart customer',
+    // null → the reviewer hasn't bought it
+    purchaseLabel: purchasedAt ? boughtAgo(purchasedAt) : null,
   };
 }
 
-export async function submitReview(userId, { orderItemId, rating, comment }) {
-  const orderItem = await repository.findOrderItemForUser(orderItemId, userId);
-  if (!orderItem) throw new NotFoundError('Order item not found');
-
-  if (!REVIEWABLE_ORDER_STATUSES.includes(orderItem.order.status)) {
-    throw new BadRequestError('This order has not been paid yet');
+// Anyone signed in can review a product, once. A paid purchase isn't required;
+// when there is one, the review links to it for the "Bought …" label.
+export async function submitReview(userId, { productId, orderItemId, rating, comment }) {
+  if (orderItemId) {
+    // older app builds review from an order item
+    const item = await repository.findOrderItemForUser(orderItemId, userId);
+    if (!item) throw new NotFoundError('Order item not found');
+    productId = item.variant.productId;
+  } else if (!(await repository.productExists(productId))) {
+    throw new NotFoundError('Product not found');
   }
 
-  if (await repository.findByOrderItemId(orderItemId)) {
-    throw new ConflictError('You already reviewed this item');
+  // friendly 409; a double-tap race is caught by @@unique([productId, userId]) (P2002 → 409)
+  if (await repository.findForUserAndProduct(userId, productId)) {
+    throw new ConflictError('You already reviewed this product');
   }
+
+  const purchase = await repository.findFirstPaidOrderItem(userId, productId, REVIEWABLE_ORDER_STATUSES);
 
   // live on submit — staff moderate after the fact (setStatusForAdmin)
   await repository.create({
-    productId: orderItem.variant.productId,
+    productId,
     userId,
-    orderItemId,
+    orderItemId: purchase?.id ?? null,
     rating,
     comment: comment ?? null,
     status: 'APPROVED',
   });
 
-  await repository.recomputeProductRating(orderItem.variant.productId);
+  await repository.recomputeProductRating(productId);
 }
 
 export async function listForProduct(productId) {

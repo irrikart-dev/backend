@@ -1,11 +1,16 @@
 import { z } from 'zod';
 
+// productId: current apps. orderItemId: app builds ≤ 1.2.0, which could only
+// review from a purchase — still accepted, the product is read off the item.
 export const submitReviewSchema = z.object({
-  body: z.object({
-    orderItemId: z.string().min(1),
-    rating: z.number().int().min(1).max(5),
-    comment: z.string().trim().max(1000).optional(),
-  }),
+  body: z
+    .object({
+      productId: z.string().min(1).optional(),
+      orderItemId: z.string().min(1).optional(),
+      rating: z.number().int().min(1).max(5),
+      comment: z.string().trim().max(1000).optional(),
+    })
+    .refine((b) => b.productId || b.orderItemId, { message: 'productId is required', path: ['productId'] }),
 });
 
 const REVIEW_STATUS = z.enum(['PENDING', 'APPROVED', 'REJECTED']);
