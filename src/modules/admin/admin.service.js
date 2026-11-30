@@ -1,16 +1,36 @@
 import { randomUUID } from 'node:crypto';
+import sharp from 'sharp';
 import { storage } from '../../storage/index.js';
 import repository from './admin.repository.js';
 import { firebaseAuth } from '../../config/firebase.js';
 import logger from '../../common/utils/logger.js';
 import { BadRequestError, ConflictError, NotFoundError } from '../../common/errors/AppError.js';
 
-/** Uploads a file buffer to storage and returns its public URL. */
+/**
+ * Shrinks an image to WebP, at most 1600px on its longest side. EXIF rotation is baked
+ * in (and the metadata, GPS included, dropped). Keeps the original if WebP comes out larger.
+ */
+export async function compressImage(buffer, mimeType) {
+  const webp = await sharp(buffer)
+    .rotate()
+    .resize(1600, 1600, { fit: 'inside', withoutEnlargement: true })
+    .webp({ quality: 80 })
+    .toBuffer();
+  return webp.length < buffer.length ? { buffer: webp, mimeType: 'image/webp' } : { buffer, mimeType };
+}
+
+/** Compresses an image buffer, uploads it to storage and returns its public URL. */
 export async function uploadImage({ buffer, mimeType, folder = 'products' }) {
-  const ext = mimeType.split('/')[1] || 'bin';
+  let image;
+  try {
+    image = await compressImage(buffer, mimeType);
+  } catch {
+    throw new BadRequestError('That image could not be read — try another JPG, PNG or WebP');
+  }
+  const ext = image.mimeType.split('/')[1];
   const key = `${folder}/${randomUUID()}.${ext}`;
 
-  const { url } = await storage.upload(key, buffer, { contentType: mimeType });
+  const { url } = await storage.upload(key, image.buffer, { contentType: image.mimeType });
   return { url, path: key };
 }
 
