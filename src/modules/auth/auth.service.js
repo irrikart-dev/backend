@@ -18,7 +18,7 @@ export async function syncFirebaseUser(decodedToken) {
 }
 
 // invalidates every ID token issued before now for this Firebase user —
-// takes effect on each device's next request because authenticate() checks revocation
+// takes effect within ~60s on each device, via authenticate()'s throttled revocation check
 export function logoutAllDevices(firebaseUid) {
   return firebaseAuth.revokeRefreshTokens(firebaseUid);
 }

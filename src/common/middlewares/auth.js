@@ -4,9 +4,14 @@ import { prisma } from '../../config/db.js';
 import { UnauthorizedError, ForbiddenError } from '../errors/AppError.js';
 
 // verifies a Firebase ID token, attaches req.firebaseUser (raw decoded claims).
-// checkRevoked:true costs one extra call to Firebase per request but is what makes
-// admin.auth().revokeRefreshTokens(uid) — logout-all-devices — take effect immediately
-// instead of waiting up to an hour for the token to expire on its own.
+// checkRevoked:true is what makes admin.auth().revokeRefreshTokens(uid) — logout-all-devices —
+// take effect before the token's own 1h expiry, but it costs a ~280ms call to Firebase.
+// So the revocation check runs at most once per uid per REVOKE_CHECK_TTL_MS on this
+// instance; in between, the signature/expiry check is local (certs are cached by the SDK).
+// ponytail: revocation can lag up to 60s; per-instance Map, move to Redis if instances multiply.
+const REVOKE_CHECK_TTL_MS = 60_000;
+const revokeCheckedAt = new Map(); // uid -> ms timestamp of last passing revocation check
+
 export async function authenticate(req, res, next) {
   const header = req.headers.authorization;
   if (!header?.startsWith('Bearer ')) {
@@ -14,7 +19,14 @@ export async function authenticate(req, res, next) {
   }
 
   try {
-    req.firebaseUser = await firebaseAuth.verifyIdToken(header.split(' ')[1], true);
+    const token = header.split(' ')[1];
+    let decoded = await firebaseAuth.verifyIdToken(token);
+    if (!(Date.now() - (revokeCheckedAt.get(decoded.uid) ?? 0) < REVOKE_CHECK_TTL_MS)) {
+      revokeCheckedAt.delete(decoded.uid);
+      decoded = await firebaseAuth.verifyIdToken(token, true);
+      revokeCheckedAt.set(decoded.uid, Date.now());
+    }
+    req.firebaseUser = decoded;
     next();
   } catch (err) {
     if (err.code === 'auth/id-token-revoked') {
