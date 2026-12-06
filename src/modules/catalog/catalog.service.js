@@ -415,6 +415,20 @@ export async function getProduct(id, { vendorId } = {}) {
   return toProductDto(row);
 }
 
+function newVariant(v) {
+  return {
+    size: v.size ?? null,
+    color: v.color ?? null,
+    unit: v.unit ?? 'piece',
+    price: v.price,
+    stock: v.stockQty ?? 0,
+    ...(v.weightKg !== undefined ? { weightKg: v.weightKg } : {}),
+    ...(v.lengthCm !== undefined ? { lengthCm: v.lengthCm } : {}),
+    ...(v.widthCm !== undefined ? { widthCm: v.widthCm } : {}),
+    ...(v.heightCm !== undefined ? { heightCm: v.heightCm } : {}),
+  };
+}
+
 export async function createProduct(input) {
   if (input.manualUrl) await assertManual(input.manualUrl);
   const slug = input.slug ? await uniqueSlug(slugify(input.slug)) : await uniqueSlug(slugify(input.name));
@@ -439,22 +453,18 @@ export async function createProduct(input) {
       hsnCode: input.hsnCode ?? null,
       source: 'admin',
     },
-    variant: {
-      sku,
-      unit: input.unit ?? 'piece',
-      price: input.price,
-      stock: input.stockQty ?? 0,
-      ...(input.weightKg !== undefined ? { weightKg: input.weightKg } : {}),
-      ...(input.lengthCm !== undefined ? { lengthCm: input.lengthCm } : {}),
-      ...(input.widthCm !== undefined ? { widthCm: input.widthCm } : {}),
-      ...(input.heightCm !== undefined ? { heightCm: input.heightCm } : {}),
-    },
+    // first variant from the top-level fields; `input.variants` (spreadsheet import) adds the rest
+    variant: [
+      { ...newVariant(input), sku },
+      ...(await Promise.all(
+        (input.variants ?? []).map(async (v, i) => ({ ...newVariant(v), sku: await uniqueSku(v.sku ?? `${sku}-${i + 2}`) }))
+      )),
+    ],
     imageUrls: [input.imageUrl, ...(input.galleryUrls ?? [])].filter(Boolean),
   });
 
-  const variant = row.variants[0];
-  if (variant && variant.stock > 0) {
-    await inventoryService.recordAdjustment(variant.id, variant.stock, 'manual');
+  for (const variant of row.variants) {
+    if (variant.stock > 0) await inventoryService.recordAdjustment(variant.id, variant.stock, 'manual');
   }
 
   return toProductDto(row);

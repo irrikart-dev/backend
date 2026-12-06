@@ -49,9 +49,32 @@ export const createProductSchema = z.object({
 
 // spreadsheet import — the dashboard parses the file and sends rows in batches
 // small enough to finish inside one serverless request
+// a variant as the import sends it: the extra sizes/colours of one product
+const importVariant = z.object({
+  size: z.string().min(1).optional(),
+  color: z.string().min(1).optional(),
+  unit: z.string().optional(),
+  price: z.number().nonnegative(),
+  stockQty: z.number().int().nonnegative().optional(),
+  sku: z.string().min(1).optional(),
+  ...shippingDims,
+});
+
 export const importProductsSchema = z.object({
   body: z.object({
-    products: z.array(z.object({ ...productBodyFields, vendorId: z.string().min(1) })).min(1).max(50),
+    products: z
+      .array(
+        z.object({
+          ...productBodyFields,
+          vendorId: z.string().min(1),
+          // size/colour of the first variant; `variants` are the rest, created with the product
+          size: z.string().min(1).optional(),
+          color: z.string().min(1).optional(),
+          variants: z.array(importVariant).max(50).optional(),
+        })
+      )
+      .min(1)
+      .max(50),
   }),
 });
 
