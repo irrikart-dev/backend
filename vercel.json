@@ -1,5 +1,6 @@
 {
   "buildCommand": "if [ \"$VERCEL_ENV\" = production ]; then npx prisma migrate deploy; fi && npx prisma generate",
+  "regions": ["sin1"],
   "rewrites": [{ "source": "/(.*)", "destination": "/api/index" }],
   "functions": {
     "api/index.js": {
