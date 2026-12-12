@@ -8,7 +8,7 @@ import * as inventory from '../inventory/inventory.service.js';
 import * as discounts from '../discounts/discounts.service.js';
 import * as payments from '../payments/payments.service.js';
 import * as addresses from '../addresses/addresses.service.js';
-import { availableUnits as available, isProductSellable } from '../catalog/catalog.service.js';
+import { availableUnits as available, isProductSellable, variantLabel } from '../catalog/catalog.service.js';
 import * as shipping from '../shipping/shipping.service.js';
 import * as vendorsService from '../vendors/vendors.service.js';
 import * as returns from '../returns/returns.service.js';
@@ -424,6 +424,7 @@ function toOrderItemDto(item) {
     slug: product.slug,
     image: product.images?.[0]?.url ?? null,
     sku: variant.sku,
+    variantLabel: variantLabel(variant),
     unit: variant.unit,
     quantity: item.quantity,
     unitPrice: Number(item.unitPrice),

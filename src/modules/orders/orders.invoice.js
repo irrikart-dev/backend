@@ -52,7 +52,7 @@ export function renderInvoice({ order, vendor }) {
     doc.font('Helvetica');
     for (const item of order.items) {
       const tax = [item.hsnCode && `HSN ${item.hsnCode}`, item.gstRate != null && `GST ${item.gstRate}%`].filter(Boolean);
-      const label = `${item.name}\nSKU ${item.sku}${tax.length ? ` · ${tax.join(' · ')}` : ''}`;
+      const label = `${item.name}${item.variantLabel ? ` (${item.variantLabel})` : ''}\nSKU ${item.sku}${tax.length ? ` · ${tax.join(' · ')}` : ''}`;
       const h = doc.heightOfString(label, { width: 270 });
       if (y + h > 760) {
         doc.addPage();

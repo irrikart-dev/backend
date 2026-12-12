@@ -75,6 +75,7 @@ const address = await prisma.address.create({
 const brand = await catalog.createBrand({ name: `Brand ${tag}` });
 const cheap = await catalog.createProduct({ vendorId: vendor.id, category: category.id, name: `Cheap ${tag}`, price: 100, stockQty: 50, brandId: brand.id });
 const pricey = await catalog.createProduct({ vendorId: vendor.id, category: category.id, name: `Pricey ${tag}`, price: 900, stockQty: 5 });
+await catalog.updateProductVariant(pricey.id, pricey.variantId, { size: '2" – Solvent', color: 'Red' });
 const draft = await catalog.createProduct({ vendorId: vendor.id, category: category.id, name: `Draft ${tag}`, price: 50, status: 'DRAFT' });
 const foreign = await catalog.createProduct({ vendorId: otherVendor.id, category: category.id, name: `Foreign ${tag}`, price: 10, stockQty: 5 });
 
@@ -134,6 +135,7 @@ assert.equal((await cart.getCart(user.id)).itemCount, 0);
 // a hidden product can't be carted
 await assert.rejects(cart.addItem(user.id, { variantId: draft.variantId, quantity: 1 }), /no longer available/i);
 await cart.addItem(user.id, { variantId: pricey.variantId, quantity: 5 });
+assert.equal((await cart.getCart(user.id)).items[0].variantLabel, '2" – Solvent · Red');
 await assert.rejects(orders.checkout(user, { addressId: address.id, paymentMethod: 'COD' }), /Cash on delivery is available on orders up to/);
 
 // ---- online: failed attempt keeps the order payable, retry captures it ----
@@ -142,6 +144,8 @@ assert.ok(online.customerId?.startsWith('cust_'));
 assert.equal((await variantRow(pricey.variantId)).reserved, 5);
 await webhook('payment.failed', online.providerOrderId, `pay_fail_${tag}`);
 let o = await orders.getOrder(user.id, online.orderId);
+assert.equal(o.items[0].variantId, pricey.variantId);
+assert.equal(o.items[0].variantLabel, '2" – Solvent · Red', 'order line lost the variant');
 assert.equal(o.status, 'PAYMENT_FAILED');
 assert.equal(o.paymentStatus, 'FAILED');
 assert.equal((await variantRow(pricey.variantId)).reserved, 5, 'failed payment released the stock hold');

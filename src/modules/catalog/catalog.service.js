@@ -55,6 +55,11 @@ export function availableUnits(variant) {
   return variant.stock - variant.reserved;
 }
 
+/** Which option a variant is, for cart/order lines and invoices: "1½\" · Brown". Null when it has neither. */
+export function variantLabel({ size, color }) {
+  return [size, color].filter(Boolean).join(' · ') || null;
+}
+
 function toVariantDto(v) {
   return {
     id: v.id,

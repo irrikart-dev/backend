@@ -1,5 +1,5 @@
 import repository from './cart.repository.js';
-import { availableUnits as available, isProductSellable } from '../catalog/catalog.service.js';
+import { availableUnits as available, isProductSellable, variantLabel } from '../catalog/catalog.service.js';
 import { AppError, NotFoundError, ConflictError, VendorConflictError } from '../../common/errors/AppError.js';
 
 const purchasable = (variant) => isProductSellable(variant.product, variant.product.vendor);
@@ -22,6 +22,7 @@ function toCartItemDto(item) {
     slug: product.slug,
     image: product.images?.[0]?.url ?? null,
     sku: variant.sku,
+    variantLabel: variantLabel(variant),
     unit: variant.unit,
     quantity: item.quantity,
     price,

@@ -37,6 +37,7 @@ Messages in the error tables are the exact strings the server sends. The app may
 | | **Sub-categories:** `GET /catalog/categories` adds `parentId` (null for top-level; one level deep). Filtering products by a parent `category` includes its sub-categories' products, and a parent's `productCount` includes them too. |
 | | **Return refunds:** completing a `RETURN` now refunds the customer: the returned lines' share of what was paid (coupon spread across lines), unless staff change the amount. Return requests add `refundAmount` and `refundStatus`. Online orders get a Razorpay refund to the original payment method; COD returns are `manual` (paid back directly). Staff can also refund any online order by hand, fully or partly; those show up in `refunds[]` too. |
 | | **Refunds on order detail:** `GET /orders/:id` adds `refunds[]` (`amount`, `status`, `reason`, `createdAt`). Razorpay's `refund.*` webhooks keep `status` current (`pending` → `processed` / `failed`), and a `REFUND_PROCESSED` notification is sent when the bank has it. |
+| 2026-12-12 | Cart lines and order lines add `variantLabel` (string or null): which option the line is, e.g. `2" (63 mm) – Solvent` or `16 mm · Brown`. Null when the variant has no size or colour. |
 
 ---
 
@@ -542,6 +543,7 @@ Every cart endpoint (except merge, which wraps it) returns:
 | `vendorId` | The single seller whose items are in the cart. `null` when empty |
 | `items[].id` | **Cart line id**. Use it for PATCH and DELETE |
 | `items[].price` | Price captured when the line was last added or updated. Checkout re-prices from live data, so the order total can differ if the price changed in between |
+| `items[].variantLabel` | The variant's size and colour in one string, or null. Show it under the name, since two lines can be the same product |
 | `items[].purchasable` | `false` once the product was hidden or its seller can't be paid. Show the line as unavailable and ask the user to remove it. Checkout refuses the cart until they do |
 | `items[].available` | Live available stock for that variant (`0` when not purchasable). Warn when `quantity > available` |
 | `itemCount` | Sum of quantities (for the badge) |
@@ -969,6 +971,7 @@ Returns at most the **latest 50 orders**, newest first. It is a plain array with
 | `cancelledAt`, `cancelledBy`, `cancelReason` | Set when cancelled |
 | `items[].id` | **Order item id**. Use it as `orderItemId` when posting a review |
 | `items[].unitPrice`, `totalPrice` | Frozen at checkout |
+| `items[].variantLabel` | Which option was bought (size and colour), or null |
 | `items[].gstRate`, `hsnCode` | The product's GST % and HSN code as of checkout. `null` when not set |
 | `tax` | GST included in `amount`, split per rate: `{ total, lines: [{ rate, taxable, tax }] }`. Same maths as `POST /orders/quote`. Empty `lines` when no product had a rate |
 | `address` | The address the order ships to (no id). Null only for legacy orders |
