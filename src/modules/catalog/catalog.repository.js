@@ -94,6 +94,14 @@ export default {
     return prisma.category.findUnique({ where: { slug } });
   },
 
+  /** case-insensitive, under the same parent (null = top level) */
+  findCategoryByName(name, parentId) {
+    return prisma.category.findFirst({
+      where: { name: { equals: name, mode: 'insensitive' }, parentId: parentId ?? null },
+      orderBy: { id: 'asc' },
+    });
+  },
+
   createCategory(data) {
     return prisma.category.create({ data });
   },
@@ -159,6 +167,14 @@ export default {
 
   getBrandBySlug(slug) {
     return prisma.brand.findUnique({ where: { slug } });
+  },
+
+  findBrandByName(name) {
+    return prisma.brand.findFirst({
+      where: { name: { equals: name, mode: 'insensitive' } },
+      orderBy: { id: 'asc' },
+      include: { _count: { select: { products: true } } },
+    });
   },
 
   createBrand(data) {

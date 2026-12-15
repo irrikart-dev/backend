@@ -438,6 +438,22 @@ await orders.cancelOrderByCustomer(user.id, ownPackOrder.orderId, { reason: 'wro
 await catalog.updateProductVariant(dripper.id, packOf4.id, { unit: 'meter' });
 assert.equal((await variantRow(packOf4.id)).unitsPerPack, 1);
 
+// ---- bulk import: re-running it must not duplicate categories, brands or products ----
+const catA = await catalog.createCategory({ name: `Valves ${tag}` });
+assert.equal((await catalog.createCategory({ name: ` valves ${tag}`.toUpperCase().trim() })).id, catA.id, 'same-name category created twice');
+assert.notEqual((await catalog.createCategory({ name: `Valves ${tag}`, parentId: catA.id })).id, catA.id, 'a sub-category may share its parent name');
+const brandA = await catalog.createBrand({ name: `Irri ${tag}` });
+assert.equal((await catalog.createBrand({ name: `IRRI ${tag}` })).id, brandA.id, 'same-name brand created twice');
+const importRow = { vendorId: vendor.id, category: catA.id, name: `Air valve ${tag}`, price: 5, sku: `AV-${tag}` };
+await catalog.createProduct(importRow, { strictSku: true });
+await assert.rejects(catalog.createProduct(importRow, { strictSku: true }), /already exists/);
+// same name, different SKU: a separate product, allowed
+await catalog.createProduct({ ...importRow, sku: `AV2-${tag}` }, { strictSku: true });
+await assert.rejects(
+  catalog.createProduct({ ...importRow, sku: `AV3-${tag}`, variants: [{ price: 6, sku: `AV-${tag}` }] }, { strictSku: true }),
+  /AV-.* already exists/,
+);
+
 // ---- staff / RBAC ----
 const staffUser = await prisma.user.create({ data: { firebaseUid: `fbs-${tag}`, email: `s-${tag}@x.in` } });
 const staff = await admin.addStaff({ email: staffUser.email, permissions: ['orders'] });

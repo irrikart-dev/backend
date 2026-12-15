@@ -273,6 +273,9 @@ async function uniqueSlugForBrand(base) {
 }
 
 export async function createBrand({ name }) {
+  // same name (any case) is the same brand — a repeated create, e.g. from a bulk import, reuses it
+  const existing = await repository.findBrandByName(name.trim());
+  if (existing) return toBrandDto(existing);
   const slug = await uniqueSlugForBrand(slugify(name));
   return toBrandDto(await repository.createBrand({ name, slug }));
 }
@@ -318,6 +321,9 @@ async function checkParent(parentId, { id, hasChildren = false } = {}) {
 
 export async function createCategory(input) {
   await checkParent(input.parentId);
+  // same name (any case) under the same parent is the same category — reuse it, don't add "valves-2"
+  const existing = await repository.findCategoryByName(input.name.trim(), input.parentId);
+  if (existing) return toCategoryDto(existing);
   const slug = await uniqueSlugForCategory(slugify(input.name));
   const category = await repository.createCategory({
     name: input.name,
@@ -449,7 +455,18 @@ function newVariant(v) {
   };
 }
 
-export async function createProduct(input) {
+/** The first of `skus` some variant already has, or undefined. */
+async function firstTakenSku(skus) {
+  for (const sku of skus) if (await repository.getVariantBySku(sku)) return sku;
+}
+
+// `strictSku` (bulk import): a SKU the sheet gives that already exists means the row was
+// imported before — refuse it rather than save a copy as "SKU-2". Names may repeat; SKUs don't.
+export async function createProduct(input, { strictSku = false } = {}) {
+  if (strictSku) {
+    const taken = await firstTakenSku([input.sku, ...(input.variants ?? []).map((v) => v.sku)].filter(Boolean));
+    if (taken) throw new ConflictError(`SKU ${taken} already exists — this product is already in the catalogue`);
+  }
   if (input.manualUrl) await assertManual(input.manualUrl);
   const slug = input.slug ? await uniqueSlug(slugify(input.slug)) : await uniqueSlug(slugify(input.name));
   const sku = input.sku ? await uniqueSku(input.sku) : await uniqueSku(slugify(input.name).toUpperCase().slice(0, 20));

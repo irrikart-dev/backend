@@ -54,7 +54,7 @@ export const importProducts = asyncHandler(async (req, res) => {
   const results = [];
   for (const [index, input] of req.validated.body.products.entries()) {
     try {
-      const product = await catalogService.createProduct(input);
+      const product = await catalogService.createProduct(input, { strictSku: true });
       results.push({ index, ok: true, id: product.id });
     } catch (err) {
       results.push({ index, ok: false, error: err.message });
