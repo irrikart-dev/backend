@@ -2,8 +2,11 @@ import { z } from 'zod';
 
 const couponFields = {
   code: z.string().trim().min(3).max(32).regex(/^[A-Za-z0-9_-]+$/, 'Letters, numbers, - and _ only'),
-  type: z.enum(['FLAT', 'PERCENT']),
-  value: z.number().positive(),
+  type: z.enum(['FLAT', 'PERCENT', 'BUY_X_GET_Y']),
+  // unused (0) for BUY_X_GET_Y
+  value: z.number().nonnegative(),
+  buyQty: z.number().int().positive().nullable().optional(),
+  getQty: z.number().int().positive().nullable().optional(),
   minCartValue: z.number().nonnegative().nullable().optional(),
   usageLimit: z.number().int().positive().nullable().optional(),
   perUserLimit: z.number().int().positive().nullable().optional(),
@@ -20,10 +23,17 @@ const percentCap = (c) => c.type !== 'PERCENT' || c.value === undefined || c.val
 const percentCapError = { message: 'A percentage discount can be at most 100', path: ['value'] };
 
 export const createCouponSchema = z.object({
-  body: z.object(couponFields).refine(percentCap, percentCapError),
+  body: z
+    .object(couponFields)
+    .refine(percentCap, percentCapError)
+    .refine((c) => c.type === 'BUY_X_GET_Y' || c.value > 0, { message: 'Value must be more than 0', path: ['value'] })
+    .refine((c) => c.type !== 'BUY_X_GET_Y' || (c.buyQty && c.getQty), {
+      message: 'Buy and get quantities are required',
+      path: ['buyQty'],
+    }),
 });
 
-// percent cap is checked against the stored coupon in discounts.service.js
+// percent cap and buy/get quantities are checked against the stored coupon in discounts.service.js
 export const updateCouponSchema = z.object({
   body: z.object(couponFields).partial(),
 });

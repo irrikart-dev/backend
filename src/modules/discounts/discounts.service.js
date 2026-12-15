@@ -49,6 +49,8 @@ export async function listOffers(userId) {
       description: c.description,
       type: c.type,
       value: Number(c.value),
+      buyQty: c.buyQty,
+      getQty: c.getQty,
       minCartValue: c.minCartValue == null ? null : Number(c.minCartValue),
       expiresAt: c.expiresAt,
       firstOrderOnly: c.firstOrderOnly,
@@ -56,9 +58,20 @@ export async function listOffers(userId) {
     }));
 }
 
-export function calculateDiscount(coupon, cartSubtotal) {
+/** lineItems: [{ quantity, unitPrice }] — buy-x-get-y works per line, so it needs them, not just the subtotal. */
+export function calculateDiscount(coupon, lineItems) {
+  const cartSubtotal = lineItems.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0);
   const value = Number(coupon.value);
-  const raw = coupon.type === 'PERCENT' ? (cartSubtotal * value) / 100 : value;
+  let raw;
+  if (coupon.type === 'BUY_X_GET_Y') {
+    // every (buy + get) units of the same variant, `get` of them are free; no mixing across items
+    const set = coupon.buyQty + coupon.getQty;
+    raw = lineItems.reduce((sum, i) => sum + Math.floor(i.quantity / set) * coupon.getQty * i.unitPrice, 0);
+    // a ₹0 apply would still burn a per-customer use at checkout
+    if (raw === 0) throw new BadRequestError(`Add ${set} of an item to use this coupon`);
+  } else {
+    raw = coupon.type === 'PERCENT' ? (cartSubtotal * value) / 100 : value;
+  }
   return Math.min(Math.round(raw), cartSubtotal);
 }
 
@@ -78,6 +91,8 @@ function toCouponDto(c, stats) {
     code: c.code,
     type: c.type,
     value: Number(c.value),
+    buyQty: c.buyQty,
+    getQty: c.getQty,
     minCartValue: c.minCartValue == null ? null : Number(c.minCartValue),
     usageLimit: c.usageLimit,
     perUserLimit: c.perUserLimit,
@@ -139,6 +154,14 @@ export async function updateCoupon(id, raw) {
   // a partial patch can flip FLAT→PERCENT without resending value, so check the merged result
   if ((input.type ?? existing.type) === 'PERCENT' && (input.value ?? Number(existing.value)) > 100) {
     throw new BadRequestError('A percentage discount can be at most 100');
+  }
+  const type = input.type ?? existing.type;
+  const merged = (k) => (input[k] !== undefined ? input[k] : existing[k]); // null clears, undefined keeps
+  if (type === 'BUY_X_GET_Y' && !(merged('buyQty') && merged('getQty'))) {
+    throw new BadRequestError('Buy and get quantities are required');
+  }
+  if (type !== 'BUY_X_GET_Y' && !((input.value ?? Number(existing.value)) > 0)) {
+    throw new BadRequestError('Value must be more than 0');
   }
   if (input.code !== undefined) {
     input = { ...input, code: input.code.trim().toUpperCase() };

@@ -358,6 +358,100 @@ assert.ok((await offerCodes(newbie.id)).includes(welcome.code) && (await offerCo
 assert.ok(!(await offerCodes(user.id)).includes(welcome.code), 'first-order offer shown to a repeat customer');
 assert.ok(!(await offerCodes(user.id)).includes(mineOnly.code), "someone else's personal coupon listed");
 assert.ok(!(await offerCodes(user.id)).includes(`TEN${tag}`.toUpperCase()), 'unlisted coupon in offers');
+// buy 2 get 1: every 3 units of one item, 1 free; lines don't pool; a cart that earns nothing is refused
+const b2g1 = await discounts.createCoupon({ code: `B2G1${tag}`, type: 'BUY_X_GET_Y', value: 0, buyQty: 2, getQty: 1 });
+assert.equal(discounts.calculateDiscount(b2g1, [{ quantity: 7, unitPrice: 100 }, { quantity: 2, unitPrice: 50 }]), 200);
+assert.throws(() => discounts.calculateDiscount(b2g1, [{ quantity: 2, unitPrice: 100 }, { quantity: 2, unitPrice: 50 }]), /Add 3 of an item/);
+await assert.rejects(discounts.updateCoupon(b2g1.id, { buyQty: null }), /quantities are required/);
+await assert.rejects(discounts.updateCoupon(b2g1.id, { type: 'FLAT' }), /more than 0/);
+
+// ---- coupon edge cases: admin input, each validation rule, usage counting, checkout ----
+const { createCouponSchema } = await import('../src/modules/discounts/discounts.validation.js');
+const bodyOk = (body) => createCouponSchema.safeParse({ body }).success;
+assert.ok(bodyOk({ code: 'B1G1', type: 'BUY_X_GET_Y', value: 0, buyQty: 1, getQty: 1 }));
+assert.ok(!bodyOk({ code: 'PCT', type: 'PERCENT', value: 101 }), 'percent over 100 accepted');
+assert.ok(!bodyOk({ code: 'ZERO', type: 'FLAT', value: 0 }), 'zero flat accepted');
+assert.ok(!bodyOk({ code: 'BXGY', type: 'BUY_X_GET_Y', value: 0 }), 'buy-x-get-y without quantities accepted');
+assert.ok(!bodyOk({ code: 'BXGY', type: 'BUY_X_GET_Y', value: 0, buyQty: 1, getQty: 0 }), 'get 0 free accepted');
+assert.ok(!bodyOk({ code: 'BXGY', type: 'BUY_X_GET_Y', value: 0, buyQty: 1.5, getQty: 1 }), 'fractional quantity accepted');
+assert.ok(!bodyOk({ code: 'A B', type: 'FLAT', value: 5 }), 'space in code accepted');
+assert.ok(!bodyOk({ code: 'AB', type: 'FLAT', value: 5 }), 'two-letter code accepted');
+
+// codes are unique whatever the case, on create and on rename
+await assert.rejects(discounts.createCoupon({ code: b2g1.code.toLowerCase(), type: 'FLAT', value: 5 }), /already exists/);
+await assert.rejects(discounts.updateCoupon(welcome.id, { code: b2g1.code.toLowerCase() }), /already exists/);
+// percent cap holds on a patch, including a FLAT→PERCENT flip that keeps a big value
+await assert.rejects(discounts.updateCoupon(mineOnly.id, { value: 150 }), /at most 100/);
+const big = await discounts.createCoupon({ code: `BIG${tag}`, type: 'FLAT', value: 500 });
+await assert.rejects(discounts.updateCoupon(big.id, { type: 'PERCENT' }), /at most 100/);
+
+// lookup: any case works; unknown, inactive and expired codes are refused
+assert.equal((await discounts.validateCoupon(` ${b2g1.code.toLowerCase()} `, { userId: user.id, cartSubtotal: 500 })).id, b2g1.id);
+await assert.rejects(discounts.validateCoupon(`NOPE${tag}`, { userId: user.id, cartSubtotal: 500 }), /not found/i);
+await discounts.updateCoupon(big.id, { active: false });
+await assert.rejects(discounts.validateCoupon(big.code, { userId: user.id, cartSubtotal: 500 }), /not found/i);
+await discounts.updateCoupon(big.id, { active: true, expiresAt: new Date(Date.now() - 60_000) });
+await assert.rejects(discounts.validateCoupon(big.code, { userId: user.id, cartSubtotal: 500 }), /expired/);
+await discounts.updateCoupon(big.id, { expiresAt: new Date(Date.now() + 86400_000) });
+assert.equal((await discounts.validateCoupon(big.code, { userId: user.id, cartSubtotal: 500 })).id, big.id);
+
+// minimum cart value: just under is refused, exactly on it is fine
+const min500 = await discounts.createCoupon({ code: `MIN${tag}`, type: 'FLAT', value: 50, minCartValue: 500 });
+await assert.rejects(discounts.validateCoupon(min500.code, { userId: user.id, cartSubtotal: 499 }), /Minimum cart value/);
+assert.equal((await discounts.validateCoupon(min500.code, { userId: user.id, cartSubtotal: 500 })).id, min500.id);
+
+// discount maths: flat never exceeds the cart, percent rounds to whole rupees, b1g1 on odd qty
+const lines = (...qp) => qp.map(([quantity, unitPrice]) => ({ quantity, unitPrice }));
+assert.equal(discounts.calculateDiscount({ type: 'FLAT', value: 500 }, lines([1, 100])), 100);
+assert.equal(discounts.calculateDiscount({ type: 'PERCENT', value: 10 }, lines([1, 105])), 11);
+assert.equal(discounts.calculateDiscount({ type: 'PERCENT', value: 100 }, lines([2, 100])), 200);
+const b1g1 = { type: 'BUY_X_GET_Y', value: 0, buyQty: 1, getQty: 1 };
+assert.equal(discounts.calculateDiscount(b1g1, lines([3, 100])), 100);
+assert.equal(discounts.calculateDiscount(b1g1, lines([2, 100], [2, 40])), 140);
+assert.equal(discounts.calculateDiscount({ type: 'BUY_X_GET_Y', value: 0, buyQty: 2, getQty: 2 }, lines([8, 10])), 40);
+
+// a coupon that would take the order under ₹1 is refused at checkout, not placed at ₹0
+await cart.clearCart(user.id);
+await cart.addItem(user.id, { variantId: cheap.variantId, quantity: 1 });
+await assert.rejects(orders.checkout(user, { addressId: address.id, paymentMethod: 'COD', couponCode: big.code }), /at least ₹1/);
+
+// buy-x-get-y end to end: quote and order agree; a cart that doesn't qualify is refused
+const bogo = await discounts.createCoupon({ code: `BOGO${tag}`, type: 'BUY_X_GET_Y', value: 0, buyQty: 1, getQty: 1, usageLimit: 1, perUserLimit: 1, listed: true });
+await assert.rejects(orders.quote(user.id, { couponCode: bogo.code }), /Add 2 of an item/);
+await cart.addItem(user.id, { variantId: cheap.variantId, quantity: 3 }); // 4 in cart
+const bq = await orders.quote(user.id, { couponCode: bogo.code });
+assert.deepEqual([bq.subtotal, bq.discount, bq.total, bq.couponCode], [400, 200, 200, bogo.code]);
+const bogoOrder = await orders.checkout(user, { addressId: address.id, paymentMethod: 'COD', couponCode: bogo.code });
+assert.equal(bogoOrder.amount, 200);
+const bogoStats = (await discounts.listCoupons()).find((c) => c.id === bogo.id);
+assert.deepEqual([bogoStats.uses, bogoStats.discountGiven, bogoStats.revenue, bogoStats.buyQty, bogoStats.getQty], [1, 200, 200, 1, 1]);
+
+// usage limits: per customer, then overall; a used-up coupon leaves the offers list
+await assert.rejects(discounts.validateCoupon(bogo.code, { userId: user.id, cartSubtotal: 500 }), /usage limit reached|already used/);
+await assert.rejects(discounts.validateCoupon(bogo.code, { userId: newbie.id, cartSubtotal: 500 }), /usage limit reached/);
+assert.ok(!(await offerCodes(user.id)).includes(bogo.code), 'used-up coupon still offered');
+// a used coupon can't be deleted, only switched off; an unused one can
+await assert.rejects(discounts.deleteCoupon(bogo.id), /deactivate it instead/);
+await discounts.deleteCoupon(min500.id);
+await assert.rejects(discounts.validateCoupon(min500.code, { userId: user.id, cartSubtotal: 500 }), /not found/i);
+
+// cancelling the order gives the use back, to the same customer and to the overall limit
+await orders.cancelOrderByAdmin(bogoOrder.orderId, { reason: 'coupon check' });
+assert.equal((await discounts.validateCoupon(bogo.code, { userId: user.id, cartSubtotal: 500 })).id, bogo.id);
+assert.ok((await offerCodes(user.id)).includes(bogo.code), 'released coupon not offered again');
+
+// first order only: a cancelled first order doesn't use up "first order"
+const fresh = await prisma.user.create({ data: { firebaseUid: `fbf-${tag}`, email: `f-${tag}@x.in` } });
+const freshAddr = await prisma.address.create({
+  data: { userId: fresh.id, name: 'Fresh', phone: '9999999998', line1: 'L1', city: 'Pune', state: 'MH', pincode: '411001' },
+});
+await cart.addItem(fresh.id, { variantId: cheap.variantId, quantity: 2 });
+const firstTry = await orders.checkout(fresh, { addressId: freshAddr.id, paymentMethod: 'COD', couponCode: welcome.code });
+assert.equal(firstTry.amount, 150);
+await assert.rejects(discounts.validateCoupon(welcome.code, { userId: fresh.id, cartSubtotal: 500 }), /first order/);
+await orders.cancelOrderByAdmin(firstTry.orderId, { reason: 'coupon check' });
+assert.equal((await discounts.validateCoupon(welcome.code, { userId: fresh.id, cartSubtotal: 500 })).id, welcome.id);
+assert.ok((await offerCodes(fresh.id)).includes(welcome.code), 'welcome offer hidden after a cancelled first order');
 
 // ---- notifications: lifecycle events land in the centre and on every device; dead tokens pruned ----
 const liveToken = `live-token-${tag}-0123456789`;
@@ -388,7 +482,7 @@ await notifications.removeDevice(user.id, { fcmToken: liveToken });
 
 // ---- admin console ----
 const adminList = await orders.listOrdersForAdmin({ page: 1, limit: 50, search: user.email });
-assert.equal(adminList.total, 10);
+assert.equal(adminList.total, 11); // includes the BOGO coupon order
 const detail = await orders.getOrderForAdmin(online.orderId);
 assert.equal(detail.payments[0].refunds.length, 1);
 const recon = await payments.listPaymentsForAdmin({ page: 1, limit: 50, search: online.orderNumber });

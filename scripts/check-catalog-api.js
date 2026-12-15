@@ -16,8 +16,8 @@ const get = async (path) => {
 // must match catalog.service.js toPublicProductDto (admin DTO minus internal keys)
 const PUBLIC_KEYS = [
   'id', 'variantId', 'sku', 'slug', 'name', 'vendorId', 'vendor', 'category', 'categoryName',
-  'brandId', 'brandName', 'imageUrl', 'images', 'videoUrl', 'variants', 'tagline',
-  'description', 'features', 'specs', 'unit', 'price', 'rating', 'reviewCount', 'inStock',
+  'brandId', 'brandName', 'imageUrl', 'images', 'videoUrl', 'manualUrl', 'gstRate', 'hsnCode', 'variants', 'tagline',
+  'description', 'features', 'specs', 'unit', 'unitsPerPack', 'price', 'rating', 'reviewCount', 'inStock',
   'stockQty', 'updatedAt',
 ];
 

@@ -27,6 +27,8 @@ const existsInStorage = async (url) => {
 };
 
 async function main() {
+  // products need a vendor since multivendor; any existing one will do
+  const { id: vendorId } = await prisma.vendor.findFirstOrThrow({ orderBy: { createdAt: 'asc' } });
   const category = await prisma.category.create({
     data: { name: `cleanup-check-${Date.now()}`, slug: `cleanup-check-${Date.now()}` },
   });
@@ -37,6 +39,7 @@ async function main() {
 
   const product = await catalogService.createProduct({
     name: `cleanup-check-${Date.now()}`,
+    vendorId,
     category: category.id,
     price: 10,
     imageUrl: img1,
@@ -49,6 +52,7 @@ async function main() {
   const { url: img3 } = await uploadImage({ buffer: png1x1, mimeType: 'image/png' });
   const p2 = await catalogService.createProduct({
     name: `cleanup-check-${Date.now()}-2`,
+    vendorId,
     category: category.id,
     price: 10,
     imageUrl: img2,

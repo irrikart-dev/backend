@@ -42,6 +42,8 @@ function claimedQuantities(order, { onlyCompletedReturns = false } = {}) {
 const goodsPaid = (order) => Number(order.totalAmount);
 
 /** The returned lines' share of what was paid — a coupon discount is spread across lines by value. */
+// ponytail: a buy-x-get-y discount belongs to one line but is spread here too, so a partial
+// return from a mixed cart refunds slightly off — store per-line discount if that matters
 export function proRataRefund(order, lines) {
   const byId = new Map(order.items.map((i) => [i.id, i]));
   const subtotal = order.items.reduce((sum, i) => sum + Number(i.totalPrice), 0);

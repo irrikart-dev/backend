@@ -136,7 +136,7 @@ async function priceCart(userId, cart, couponCode) {
   let discount = 0;
   if (couponCode) {
     coupon = await discounts.validateCoupon(couponCode, { userId, cartSubtotal: subtotal });
-    discount = discounts.calculateDiscount(coupon, subtotal);
+    discount = discounts.calculateDiscount(coupon, lineItems);
   }
 
   return { lineItems, subtotal, coupon, discount, totalAmount: Math.max(Math.round(subtotal - discount), 0) };

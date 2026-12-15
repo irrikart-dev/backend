@@ -649,6 +649,8 @@ model RfqRequest {
 enum CouponType {
   FLAT
   PERCENT
+  // buy buyQty of an item, get getQty more of the same item free (value unused, 0)
+  BUY_X_GET_Y
 }
 
 model Coupon {
@@ -656,6 +658,8 @@ model Coupon {
   code           String     @unique
   type           CouponType
   value          Decimal    @db.Decimal(10, 2)
+  buyQty         Int?
+  getQty         Int?
   minCartValue   Decimal?   @db.Decimal(10, 2)
   usageLimit     Int?
   perUserLimit   Int?
