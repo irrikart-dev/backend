@@ -60,6 +60,11 @@ export function variantLabel({ size, color }) {
   return [size, color].filter(Boolean).join(' · ') || null;
 }
 
+/** How a cart/order line is sold, for display: "piece", "kg", "pack of 4". */
+export function unitLabel({ unit, unitsPerPack }) {
+  return unit === 'pack' && unitsPerPack > 1 ? `pack of ${unitsPerPack}` : unit;
+}
+
 function toVariantDto(v) {
   return {
     id: v.id,
@@ -128,6 +133,7 @@ function toProductDto(p) {
     features: p.features,
     specs: p.specs ?? [],
     unit: variant?.unit ?? 'piece',
+    unitsPerPack: variant?.unitsPerPack ?? 1,
     price,
     rating: p.rating,
     reviewCount: p.reviewCount,
@@ -420,11 +426,20 @@ export async function getProduct(id, { vendorId } = {}) {
   return toProductDto(row);
 }
 
+// items in one of the variant: a pack holds `unitsPerPack` — its own stock counted in packs,
+// or drawn from another variant (packOfId). Piece, meter and kg sell one at a time.
+export function packSize(unit, packOfId, unitsPerPack) {
+  if (unit !== 'pack' && !packOfId) return 1;
+  if (!Number.isInteger(unitsPerPack) || unitsPerPack < 2) throw new BadRequestError('A pack holds at least 2 units');
+  return unitsPerPack;
+}
+
 function newVariant(v) {
   return {
     size: v.size ?? null,
     color: v.color ?? null,
     unit: v.unit ?? 'piece',
+    unitsPerPack: packSize(v.unit, null, v.unitsPerPack),
     price: v.price,
     stock: v.stockQty ?? 0,
     ...(v.weightKg !== undefined ? { weightKg: v.weightKg } : {}),
@@ -484,6 +499,13 @@ export async function updateProduct(id, input, { vendorId } = {}) {
   // first, so a stock value below what's reserved rejects the edit before anything is saved
   if (input.stockQty !== undefined) await setStock(id, input.stockQty);
 
+  // the single-SKU form edits the default variant's unit and pack size
+  const first = before.variants[0];
+  const unitsPerPack =
+    first && (input.unit !== undefined || input.unitsPerPack !== undefined)
+      ? packSize(input.unit ?? first.unit, first.packOfId, input.unitsPerPack ?? first.unitsPerPack)
+      : undefined;
+
   const row = await repository.updateProduct(id, {
     product: {
       ...(input.category !== undefined ? { categoryId: input.category } : {}),
@@ -503,6 +525,7 @@ export async function updateProduct(id, input, { vendorId } = {}) {
     },
     variant:
       input.unit !== undefined ||
+      unitsPerPack !== undefined ||
       input.price !== undefined ||
       input.weightKg !== undefined ||
       input.lengthCm !== undefined ||
@@ -510,6 +533,7 @@ export async function updateProduct(id, input, { vendorId } = {}) {
       input.heightCm !== undefined
         ? {
             ...(input.unit !== undefined ? { unit: input.unit } : {}),
+            ...(unitsPerPack !== undefined ? { unitsPerPack } : {}),
             ...(input.price !== undefined ? { price: input.price } : {}),
             ...(input.weightKg !== undefined ? { weightKg: input.weightKg } : {}),
             ...(input.lengthCm !== undefined ? { lengthCm: input.lengthCm } : {}),
@@ -622,7 +646,7 @@ export async function createProductVariant(productId, input) {
     price: input.price,
     stock: input.packOfId ? 0 : (input.stockQty ?? 0),
     packOfId: input.packOfId ?? null,
-    unitsPerPack: input.packOfId ? input.unitsPerPack : 1,
+    unitsPerPack: packSize(input.unit, input.packOfId, input.unitsPerPack),
     ...(input.weightKg !== undefined ? { weightKg: input.weightKg } : {}),
     ...(input.lengthCm !== undefined ? { lengthCm: input.lengthCm } : {}),
     ...(input.widthCm !== undefined ? { widthCm: input.widthCm } : {}),
@@ -641,9 +665,9 @@ export async function updateProductVariant(productId, variantId, input) {
   if (!variant || variant.productId !== productId) throw new NotFoundError('Variant not found');
 
   let pack = {};
-  if (input.packOfId !== undefined || input.unitsPerPack !== undefined) {
+  if (input.packOfId !== undefined || input.unitsPerPack !== undefined || input.unit !== undefined) {
     const packOfId = input.packOfId !== undefined ? input.packOfId : variant.packOfId;
-    const unitsPerPack = packOfId ? (input.unitsPerPack ?? variant.unitsPerPack) : 1;
+    const unitsPerPack = packSize(input.unit ?? variant.unit, packOfId, input.unitsPerPack ?? variant.unitsPerPack);
     await checkPackOf(await repository.getProductById(productId), { packOfId, unitsPerPack }, { id: variantId });
     // turning a stocked variant into a pack would strand its stock and reservations
     if (packOfId && !variant.packOfId && (variant.stock > 0 || variant.reserved > 0)) {

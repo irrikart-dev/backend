@@ -407,8 +407,8 @@ await assert.rejects(catalog.updateProductStock(cheap.id, { stock: 1 }), /reserv
 // ---- packs: a dozen is its own variant and price, drawing 12 units from the piece variant ----
 await cart.clearCart(user.id);
 const dripper = await catalog.createProduct({ vendorId: vendor.id, category: category.id, name: `Dripper ${tag}`, price: 10, stockQty: 50 });
-let dripperProduct = await catalog.createProductVariant(dripper.id, { unit: 'dozen', price: 110, packOfId: dripper.variantId, unitsPerPack: 12, stockQty: 99 });
-const dozen = dripperProduct.variants.find((x) => x.unit === 'dozen');
+let dripperProduct = await catalog.createProductVariant(dripper.id, { unit: 'pack', price: 110, packOfId: dripper.variantId, unitsPerPack: 12, stockQty: 99 });
+const dozen = dripperProduct.variants.find((x) => x.packOf);
 assert.deepEqual([dozen.packOf.id, dozen.unitsPerPack, dozen.available, dozen.stockQty], [dripper.variantId, 12, 4, 4]);
 assert.equal((await variantRow(dozen.id)).stock, 0, 'a pack kept stock of its own');
 await assert.rejects(catalog.createProductVariant(dripper.id, { unit: 'carton', price: 1, packOfId: dozen.id, unitsPerPack: 10 }), /another pack/);
@@ -423,6 +423,20 @@ assert.equal(dripperProduct.variants.find((x) => x.id === dozen.id).available, 2
 await assert.rejects(catalog.deleteProductVariant(dripper.id, dripper.variantId), /Packs are made of this variant|referenced/);
 await orders.cancelOrderByCustomer(user.id, packOrder.orderId, { reason: 'wrong size' });
 assert.equal((await variantRow(dripper.variantId)).stock, 50, 'cancelled packs not restocked as units');
+
+// a pack with its own stock (counted in packs): sold and shown as "pack of 4"
+await assert.rejects(catalog.createProductVariant(dripper.id, { unit: 'pack', price: 30, stockQty: 5 }), /at least 2/);
+dripperProduct = await catalog.createProductVariant(dripper.id, { size: '16mm', unit: 'pack', unitsPerPack: 4, price: 30, stockQty: 5 });
+const packOf4 = dripperProduct.variants.find((x) => x.size === '16mm');
+assert.deepEqual([packOf4.packOf, packOf4.unitsPerPack, packOf4.available], [null, 4, 5]);
+await cart.addItem(user.id, { variantId: packOf4.id, quantity: 2 });
+const ownPackOrder = await orders.checkout(user, { addressId: address.id, paymentMethod: 'COD' });
+assert.equal((await orders.getOrder(user.id, ownPackOrder.orderId)).items[0].unit, 'pack of 4');
+assert.equal((await variantRow(packOf4.id)).stock, 3, 'a pack of its own stock draws packs, not items');
+await orders.cancelOrderByCustomer(user.id, ownPackOrder.orderId, { reason: 'wrong size' });
+// a pack switched to meter sells one at a time again
+await catalog.updateProductVariant(dripper.id, packOf4.id, { unit: 'meter' });
+assert.equal((await variantRow(packOf4.id)).unitsPerPack, 1);
 
 // ---- staff / RBAC ----
 const staffUser = await prisma.user.create({ data: { firebaseUid: `fbs-${tag}`, email: `s-${tag}@x.in` } });

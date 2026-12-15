@@ -14,6 +14,10 @@ const shippingDims = {
   heightCm: z.number().positive().optional(),
 };
 
+// how a variant is sold; a pack's size (items in one pack) is `unitsPerPack`
+const productUnit = z.enum(['piece', 'pack', 'meter', 'kg']);
+const unitsPerPack = z.number().int().min(2).max(10000).optional();
+
 // shared with vendors.validation.js's vendorCreateProductSchema — the vendor-scoped
 // create route reuses this exact shape, just without the vendorId field admin picks here
 export const productBodyFields = {
@@ -23,7 +27,8 @@ export const productBodyFields = {
   category: z.string().min(1),
   tagline: z.string().optional(),
   description: z.string().optional(),
-  unit: z.string().optional(),
+  unit: productUnit.optional(),
+  unitsPerPack,
   price: z.number().nonnegative(),
   stockQty: z.number().int().nonnegative().optional(),
   imageUrl: z.string().nullable().optional(),
@@ -53,7 +58,8 @@ export const createProductSchema = z.object({
 const importVariant = z.object({
   size: z.string().min(1).optional(),
   color: z.string().min(1).optional(),
-  unit: z.string().optional(),
+  unit: productUnit.optional(),
+  unitsPerPack,
   price: z.number().nonnegative(),
   stockQty: z.number().int().nonnegative().optional(),
   sku: z.string().min(1).optional(),
@@ -85,7 +91,8 @@ export const updateProductSchema = z.object({
     category: z.string().min(1).optional(),
     tagline: z.string().optional(),
     description: z.string().optional(),
-    unit: z.string().optional(),
+    unit: productUnit.optional(),
+    unitsPerPack,
     price: z.number().nonnegative().optional(),
     stockQty: z.number().int().nonnegative().optional(),
     imageUrl: z.string().nullable().optional(),
@@ -113,13 +120,13 @@ export const createVariantSchema = z.object({
   body: z.object({
     size: z.string().min(1).optional(),
     color: z.string().min(1).optional(),
-    unit: z.string().optional(),
+    unit: productUnit.optional(),
     price: z.number().nonnegative(),
     stockQty: z.number().int().nonnegative().optional(),
     sku: z.string().min(1).optional(),
     // sell this variant as a pack of another variant of the product (e.g. a dozen of "piece")
     packOfId: z.string().min(1).nullable().optional(),
-    unitsPerPack: z.number().int().min(2).max(10000).optional(),
+    unitsPerPack,
     ...shippingDims,
   }),
 });
@@ -128,12 +135,12 @@ export const updateVariantSchema = z.object({
   body: z.object({
     size: z.string().min(1).nullable().optional(),
     color: z.string().min(1).nullable().optional(),
-    unit: z.string().optional(),
+    unit: productUnit.optional(),
     price: z.number().nonnegative().optional(),
     stockQty: z.number().int().nonnegative().optional(),
     // null turns a pack back into a variant with its own stock
     packOfId: z.string().min(1).nullable().optional(),
-    unitsPerPack: z.number().int().min(2).max(10000).optional(),
+    unitsPerPack,
     ...shippingDims,
   }),
 });
