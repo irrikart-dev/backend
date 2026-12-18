@@ -43,6 +43,7 @@ Messages in the error tables are the exact strings the server sends. The app may
 | | **Buy X get Y offers:** BXGY coupons now pool every eligible unit in the cart (so two different eligible products club together) and free the cheapest units, capped by `maxFreeUnits`. Coupons can be limited to products or categories and can be **auto-applied**. `POST /orders/quote` adds `couponDescription`, `couponAutoApplied`, `freeItems` and `offerHints`. |
 | | **RFQ:** `targetPrice` is no longer collected. It is still accepted (and ignored) for old app builds, and comes back as null. Each new RFQ alerts the IrriKart team by email and WhatsApp. |
 | | **Units:** variant `unit` values are now `piece`, `pack`, `meter`, `kg` and `litre`. |
+| 2026-12-19 | **Per-product limit:** at most **5 units of one product** (all its variants together) per cart and order. Adding or raising past it returns `409 You can buy up to 5 of <title> per order. For more, send a bulk enquiry.` `POST /cart/merge` (and reorder) trims a line to what still fits instead of skipping it; checkout refuses an older cart that is over the limit with the same message. |
 | | **Shipping updates:** courier status from Shiprocket moves the order along (`PICKED UP` / `IN TRANSIT` → `SHIPPED`, `DELIVERED` → `DELIVERED`) and sends the matching push, plus an "out for delivery" push. |
 
 ---
@@ -609,6 +610,7 @@ Response 200: cart object.
 | 404 | `Product variant not found` | Unknown variantId |
 | 404 | `This product is no longer available` | Product hidden or its seller can't be paid (also on `PATCH /cart/items/:itemId`) |
 | 409 | `Only 3 of this item available` | Existing + requested quantity > `available` |
+| 409 | `You can buy up to 5 of <title> per order. For more, send a bulk enquiry.` | The product's units across all its variants in the cart would go over 5 (also on `PATCH /cart/items/:itemId` and at checkout) |
 | 409 | `Your cart has items from X — clear it before adding items from Y.` (with `details`) | Different vendor |
 
 ### PATCH /cart/items/:itemId

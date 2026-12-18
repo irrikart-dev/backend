@@ -44,7 +44,7 @@ export default {
   findVariantById(variantId) {
     return prisma.productVariant.findUnique({
       where: { id: variantId },
-      include: { product: { select: { vendorId: true, status: true, vendor: sellableVendor } }, packOf: true },
+      include: { product: { select: { title: true, vendorId: true, status: true, vendor: sellableVendor } }, packOf: true },
     });
   },
 
@@ -58,6 +58,15 @@ export default {
 
   countCartItems(cartId) {
     return prisma.cartItem.count({ where: { cartId } });
+  },
+
+  // units of one product across all its variants in the cart, leaving out one line
+  async sumProductQuantity(cartId, productId, exceptItemId) {
+    const r = await prisma.cartItem.aggregate({
+      where: { cartId, variant: { productId }, ...(exceptItemId ? { id: { not: exceptItemId } } : {}) },
+      _sum: { quantity: true },
+    });
+    return r._sum.quantity ?? 0;
   },
 
   findCartItem(cartId, variantId) {

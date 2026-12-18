@@ -134,6 +134,17 @@ async function priceCart(userId, cart, couponCode) {
     });
   }
 
+  // carts filled before the per-product limit existed can still be over it
+  const perProduct = new Map();
+  for (const item of cart.items) {
+    const { product } = item.variant;
+    const total = (perProduct.get(product.id) ?? 0) + item.quantity;
+    perProduct.set(product.id, total);
+    if (total > cartService.MAX_QTY_PER_PRODUCT) {
+      throw new ConflictError(cartService.perProductLimitMessage(product.title));
+    }
+  }
+
   const subtotal = lineItems.reduce((sum, item) => sum + item.totalPrice, 0);
 
   let coupon = null;

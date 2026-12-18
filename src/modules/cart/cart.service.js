@@ -2,6 +2,12 @@ import repository from './cart.repository.js';
 import { availableUnits as available, isProductSellable, unitLabel, variantLabel } from '../catalog/catalog.service.js';
 import { AppError, NotFoundError, ConflictError, VendorConflictError } from '../../common/errors/AppError.js';
 
+/** Most units of one product (all its variants together) a cart or order can hold. Bigger orders go through bulk enquiry. */
+export const MAX_QTY_PER_PRODUCT = 5;
+
+export const perProductLimitMessage = (title) =>
+  `You can buy up to ${MAX_QTY_PER_PRODUCT} of ${title ?? 'a product'} per order. For more, send a bulk enquiry.`;
+
 const purchasable = (variant) => isProductSellable(variant.product, variant.product.vendor);
 
 // unpublished product or unpayable vendor — same 404 the catalogue gives a hidden product
@@ -59,7 +65,11 @@ export async function getCart(userId) {
   return toCartDto(cart);
 }
 
-export async function addItem(userId, { variantId, quantity }) {
+/**
+ * `clamp` (used by merge/reorder) trims the quantity to what the per-product limit still
+ * allows instead of refusing the whole line.
+ */
+export async function addItem(userId, { variantId, quantity }, { clamp = false } = {}) {
   const variant = await repository.findVariantById(variantId);
   if (!variant) throw new NotFoundError('Product variant not found');
   assertPurchasable(variant);
@@ -87,6 +97,10 @@ export async function addItem(userId, { variantId, quantity }) {
   }
 
   const existingItem = await repository.findCartItem(cart.id, variantId);
+  const otherLines = await repository.sumProductQuantity(cart.id, variant.productId, existingItem?.id);
+  const room = MAX_QTY_PER_PRODUCT - otherLines - (existingItem?.quantity ?? 0);
+  if (clamp && room > 0) quantity = Math.min(quantity, room);
+  if (quantity > room) throw new ConflictError(perProductLimitMessage(variant.product.title));
   const desiredQuantity = (existingItem?.quantity ?? 0) + quantity;
 
   if (desiredQuantity > available(variant)) {
@@ -115,6 +129,10 @@ export async function updateItemQuantity(userId, itemId, quantity) {
   assertPurchasable(variant);
   if (quantity > available(variant)) {
     throw new ConflictError(`Only ${available(variant)} of this item available`);
+  }
+  const otherLines = await repository.sumProductQuantity(cart.id, variant.productId, item.id);
+  if (otherLines + quantity > MAX_QTY_PER_PRODUCT) {
+    throw new ConflictError(perProductLimitMessage(variant.product.title));
   }
 
   await repository.updateCartItemQuantity(itemId, quantity, Number(variant.price));
@@ -150,7 +168,7 @@ export async function mergeItems(userId, items) {
   const skipped = [];
   for (const { variantId, quantity } of items) {
     try {
-      await addItem(userId, { variantId, quantity });
+      await addItem(userId, { variantId, quantity }, { clamp: true });
     } catch (err) {
       if (!(err instanceof AppError)) throw err;
       skipped.push({ variantId, quantity, reason: err.message });
