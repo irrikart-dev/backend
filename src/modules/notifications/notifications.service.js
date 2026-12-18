@@ -113,27 +113,18 @@ export async function notifyStaffOfRfq(rfq) {
   const text = fields.map(([k, v]) => `${k}: ${v}`).join('\n');
   const jobs = [];
 
-  if (env.MSG91_TEMPLATE_TRANSACTIONAL && env.MSG91_AUTH_KEY) {
-    const rows = fields
-      .map(
-        ([k, v]) =>
-          `<tr><td style="padding:6px 12px 6px 0;color:#5b6168;vertical-align:top;white-space:nowrap">${escapeHtml(k)}</td>` +
-          `<td style="padding:6px 0;color:#14181c;font-weight:600">${escapeHtml(v).replace(/\n/g, '<br>')}</td></tr>`
-      )
-      .join('');
+  if (env.MSG91_TEMPLATE_BULK_ORDERS && env.MSG91_AUTH_KEY) {
+    const item = rfq.product?.title || 'a general enquiry';
+    const description = fields
+      .map(([k, v]) => `<strong>${escapeHtml(k)}:</strong> ${escapeHtml(v).replace(/\n/g, '<br>')}`)
+      .join('<br>');
     for (const to of env.RFQ_NOTIFY_EMAILS) {
       jobs.push(
         sendEmail({
           to,
           name: 'IrriKart team',
-          templateId: env.MSG91_TEMPLATE_TRANSACTIONAL,
-          variables: {
-            name: 'team',
-            title: 'New bulk enquiry',
-            body: `A customer asked for a bulk quote on the IrriKart app.<br><br><table style="border-collapse:collapse">${rows}</table>`,
-            preheader: escapeHtml(text.replace(/\n/g, ' · ')),
-            order_number: '',
-          },
+          templateId: env.MSG91_TEMPLATE_BULK_ORDERS,
+          variables: { item, name: 'IrriKart team', description },
         }).then(() => `email:${to}`)
       );
     }
