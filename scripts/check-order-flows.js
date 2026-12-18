@@ -124,8 +124,11 @@ const merged = await cart.mergeItems(user.id, [
   { variantId: foreign.variantId, quantity: 1 },
   { variantId: pricey.variantId, quantity: 99 },
 ]);
-assert.equal(merged.cart.itemCount, 2);
-assert.equal(merged.skipped.length, 2);
+// pricey's 99 is clamped to the 5-per-product cap instead of being skipped; foreign is still skipped
+assert.equal(merged.cart.itemCount, 2 + 5);
+assert.equal(merged.skipped.length, 1);
+// drop the clamped line so the COD checkout below stays under its limit
+await cart.removeItem(user.id, merged.cart.items.find((i) => i.variantId === pricey.variantId).id);
 
 // ---- COD: confirmed at once, stock taken, cart converted; limit enforced ----
 const cod = await orders.checkout(user, { addressId: address.id, paymentMethod: 'COD' });
@@ -202,6 +205,8 @@ await webhook('payment.captured', stale.providerOrderId, `pay_late_${tag}`);
 assert.equal(refunds.length, refundCount + 1, 'late capture not refunded');
 
 // ---- vendor flow: accept → pack → ship, admin delivers; reject refunds ----
+// unpaid checkouts above leave their lines in the cart; start clean so the 5-per-product cap isn't hit
+await cart.clearCart(user.id);
 await cart.addItem(user.id, { variantId: cheap.variantId, quantity: 1 });
 const v1 = await orders.checkout(user, { addressId: address.id, paymentMethod: 'COD' });
 await assert.rejects(orders.advanceOrderForVendor(vendor.id, v1.orderId, 'PACKED'), /Accept the order first/);
