@@ -10,6 +10,7 @@ import * as vendorsService from '../vendors/vendors.service.js';
 import * as notifications from '../notifications/notifications.service.js';
 import logger from '../../common/utils/logger.js';
 import { AppError, BadRequestError, ConflictError, NotFoundError } from '../../common/errors/AppError.js';
+import { assignInvoiceNumber } from '../orders/orders.invoice-number.js';
 
 // rupees -> paise boundary — nowhere else in the app deals in paise
 export async function createPaymentOrder({ amount, receipt }) {
@@ -134,6 +135,7 @@ async function captureOrder(payment, entity) {
     // this money landed. Its stock hold was released then, so it can't be confirmed now.
     const { count: confirmed } = await ordersRepository.confirmIfPlaced(payment.orderId, tx);
     if (confirmed === 0) return 'late';
+    await assignInvoiceNumber(payment.orderId, tx);
 
     for (const item of payment.order.items) {
       await inventory.commitReservedStock(tx, item.variantId, item.quantity, payment.orderId);

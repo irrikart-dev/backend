@@ -11,6 +11,9 @@ function toUserDto(u) {
     email: u.email,
     role: u.role,
     permissions: u.permissions,
+    // null until the customer accepts the Terms in the app after signing in
+    termsAcceptedAt: u.termsAcceptedAt ?? null,
+    termsVersion: u.termsVersion ?? null,
     createdAt: u.createdAt,
   };
 }
@@ -33,6 +36,11 @@ export const getMe = asyncHandler(async (req, res) => {
 
 export const updateMe = asyncHandler(async (req, res) => {
   const user = await service.updateProfile(req.user.id, req.validated.body);
+  res.json({ success: true, data: toUserDto(user) });
+});
+
+export const acceptTerms = asyncHandler(async (req, res) => {
+  const user = await service.acceptTerms(req.firebaseUser, req.validated.body);
   res.json({ success: true, data: toUserDto(user) });
 });
 

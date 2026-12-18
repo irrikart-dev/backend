@@ -38,6 +38,12 @@ Messages in the error tables are the exact strings the server sends. The app may
 | | **Return refunds:** completing a `RETURN` now refunds the customer: the returned lines' share of what was paid (coupon spread across lines), unless staff change the amount. Return requests add `refundAmount` and `refundStatus`. Online orders get a Razorpay refund to the original payment method; COD returns are `manual` (paid back directly). Staff can also refund any online order by hand, fully or partly; those show up in `refunds[]` too. |
 | | **Refunds on order detail:** `GET /orders/:id` adds `refunds[]` (`amount`, `status`, `reason`, `createdAt`). Razorpay's `refund.*` webhooks keep `status` current (`pending` → `processed` / `failed`), and a `REFUND_PROCESSED` notification is sent when the bank has it. |
 | 2026-12-12 | Cart lines and order lines add `variantLabel` (string or null): which option the line is, e.g. `2" (63 mm) – Solvent` or `16 mm · Brown`. Null when the variant has no size or colour. |
+| 2026-12-18 | **Terms acceptance:** new `POST /auth/terms { version }`. The user object adds `termsAcceptedAt` and `termsVersion`. The app shows the Terms & Privacy screen after sign-in until the user accepts the current version. |
+| | **Invoice numbers:** orders get a GST invoice number `IRK/<FY>/<NNNN>` (e.g. `IRK/26-27/0001`, Indian financial year April–March, counter restarts each FY) when they are confirmed: COD at checkout, ONLINE on payment capture. Older orders get one the first time their invoice is downloaded. `GET /orders` and `GET /orders/:id` add `invoiceNumber` (null until confirmed). The invoice PDF filename uses it with `/` replaced by `-`. |
+| | **Buy X get Y offers:** BXGY coupons now pool every eligible unit in the cart (so two different eligible products club together) and free the cheapest units, capped by `maxFreeUnits`. Coupons can be limited to products or categories and can be **auto-applied**. `POST /orders/quote` adds `couponDescription`, `couponAutoApplied`, `freeItems` and `offerHints`. |
+| | **RFQ:** `targetPrice` is no longer collected. It is still accepted (and ignored) for old app builds, and comes back as null. Each new RFQ alerts the IrriKart team by email and WhatsApp. |
+| | **Units:** variant `unit` values are now `piece`, `pack`, `meter`, `kg` and `litre`. |
+| | **Shipping updates:** courier status from Shiprocket moves the order along (`PICKED UP` / `IN TRANSIT` → `SHIPPED`, `DELIVERED` → `DELIVERED`) and sends the matching push, plus an "out for delivery" push. |
 
 ---
 
@@ -141,6 +147,7 @@ Request bodies, query strings and params are validated with zod. A failure retur
 | POST | `/auth/firebase/sync` | yes | Create or fetch the backend user after Firebase sign-in |
 | GET | `/auth/me` | yes | Caller's profile |
 | PATCH | `/auth/me` | yes | Update display name |
+| POST | `/auth/terms` | yes | Record that the user accepted a Terms & Privacy version |
 | POST | `/auth/logout-all` | yes | Revoke every session on every device |
 | DELETE | `/auth/account` | yes | Permanently delete the account |
 
@@ -156,6 +163,8 @@ Request bodies, query strings and params are validated with zod. A failure retur
 | `name` | string \| null | Null until the user sets it with `PATCH /auth/me` |
 | `role` | `"CUSTOMER"` \| `"ADMIN"` \| `"SUB_ADMIN"` \| `"VENDOR"` | Customers are `CUSTOMER` |
 | `permissions` | string[] | Always `[]` for customers |
+| `termsAcceptedAt` | ISO string \| null | When the user last accepted the Terms & Privacy Policy. Null if never |
+| `termsVersion` | string \| null | The version accepted, e.g. `"2026-12-18"`. Compare with the app's current version; a mismatch means show the terms screen again |
 | `createdAt` | ISO string | |
 
 A blocked user never gets a 200 from these endpoints (403 instead), so there is no status field.
@@ -196,6 +205,17 @@ Call this after every successful Firebase sign-in. It is idempotent: it returns 
 
 - Response 200: the user object.
 - Errors: the 401s above, `401 No account linked to this Firebase user`, and the 403 for blocked accounts.
+
+### POST /auth/terms
+
+Records that the user read and accepted the Terms & Conditions and Privacy Policy. The app calls it from the mandatory terms screen shown after sign-in. Calling it again with a newer version overwrites the old one.
+
+| Field | Type | Constraints |
+|---|---|---|
+| `version` | string | Required, 1 to 40 chars. The app's terms version, e.g. `"2026-12-18"` |
+
+- Response 200: the user object, with `termsAcceptedAt` set to now and `termsVersion` to the version sent.
+- Errors: 400 `Validation failed`, plus the 401s and 403 above.
 
 ### PATCH /auth/me
 
@@ -458,7 +478,7 @@ Note: price filters match on any variant, but a card's `price` shows the default
 | `tagline`, `description` | string | `""` when unset |
 | `features` | string[] | Bullet points |
 | `specs` | `{label, value}[]` | `[]` when unset. Stored as JSON, so parse defensively |
-| `unit` | string | Default variant's unit. Values in use: `piece`, `dozen`, `carton`. It is a free string, so render unknown values as is |
+| `unit` | string | Default variant's unit. New products use `piece`, `pack`, `meter`, `kg` or `litre`; older ones may still have `dozen` or `carton`. Render unknown values as is |
 | `price` | number (rupees) | Default variant's price |
 | `rating` | number | 0 to 5 average of approved reviews. 0 when there are none |
 | `reviewCount` | int | |
@@ -743,6 +763,12 @@ Prices the caller's **current cart** exactly as checkout will, without placing a
     "discount": 23,
     "total": 300,
     "couponCode": "MONSOON",
+    "couponDescription": "Monsoon sale: 10% off",
+    "couponAutoApplied": false,
+    "freeItems": [],
+    "offerHints": [
+      { "code": "B1G1DRIP", "description": "Buy 1 get 1 on drippers", "message": "Add 1 more eligible item to get 1 free" }
+    ],
     "tax": {
       "total": 21.36,
       "lines": [
@@ -758,6 +784,10 @@ Prices the caller's **current cart** exactly as checkout will, without placing a
 | Field | Notes |
 |---|---|
 | `subtotal`, `discount`, `total` | Rupees. `total` is what checkout will charge |
+| `couponCode`, `couponDescription` | The coupon applied, typed or automatic. Null when none |
+| `couponAutoApplied` | `true` when no code was sent and the server applied the best auto-apply offer itself. Show it as "Offer applied" rather than as a typed code. Checkout without a `couponCode` applies the same offer |
+| `freeItems` | `[{ variantId, quantity }]`: units a buy-X-get-Y offer makes free. Mark those cart lines "N free" |
+| `offerHints` | `[{ code, description, message }]`: auto-apply buy-X-get-Y offers the cart has started on but not filled, e.g. "Add 1 more eligible item to get 1 free". Show them as hints on the cart and checkout |
 | `tax` | GST already **included** in the prices, split out per rate. Each line's share of the coupon discount comes off first. Products with no GST rate set add nothing. Show the lines as "Incl. GST 18%: ₹16.72" under the total; never add them to it |
 
 Errors are the same as checkout's for the cart and the coupon: 400 `Cart is empty`, 400 coupon not applicable (message says why), 404 `Coupon not found`, 409 stock or seller problems.
@@ -889,11 +919,14 @@ Returns at most the **latest 50 orders**, newest first. It is a plain array with
       "accepted": false,
       "amount": 8998,
       "currency": "INR",
+      "invoiceNumber": "IRK/26-27/0001",
       "createdAt": "2026-10-16T09:42:11.512Z"
     }
   ]
 }
 ```
+
+`invoiceNumber` is the GST invoice number, `IRK/<FY>/<NNNN>` with FY the Indian financial year (April–March, e.g. `26-27`). It is null until the order is confirmed. `GET /orders/:id` carries it too.
 
 ### GET /orders/:id
 
@@ -1040,7 +1073,7 @@ Response 200: `{ cart, skipped }`, exactly as in `POST /cart/merge`. Errors: 404
 
 ### GET /orders/:id/invoice
 
-Returns a PDF (`Content-Type: application/pdf`, `Content-Disposition: attachment; filename="invoice-ORD-20261016-A1B2C3.pdf"`). Download it with your HTTP client **including the Authorization header**, save it to a file, then open or share it. A browser or `url_launcher` can't attach the token, so don't use them.
+Returns a PDF (`Content-Type: application/pdf`, `Content-Disposition: attachment; filename="invoice-IRK-26-27-0001.pdf"`, or the order number for an order without an invoice number). Download it with your HTTP client **including the Authorization header**, save it to a file, then open or share it. A browser or `url_launcher` can't attach the token, so don't use them.
 
 Only orders in `CONFIRMED`, `PACKED`, `SHIPPED`, `DELIVERED` or `RETURNED` are invoiceable.
 
@@ -1161,6 +1194,8 @@ Response **204**. Errors: 404 `Saved method not found`.
 - `personal: true` means the coupon was issued to this user alone.
 - Codes are **case-insensitive** and trimmed (`monsoon10` = `MONSOON10`).
 - `FLAT` coupons take off a fixed rupee amount. `PERCENT` coupons take off a percentage of the subtotal. Either way, the discount is rounded to whole rupees and capped at the subtotal. The order total must still be ≥ ₹1.
+- `BUY_X_GET_Y` coupons (e.g. buy 1 get 1) pool every **eligible** unit in the cart, across products. For each full set of buy + get units, the cheapest `get` units go free, up to the coupon's `maxFreeUnits` cap. Staff can limit eligibility to chosen products and/or categories (a sub-category's products count for its parent); with no limit, every product is eligible. If the cart has no full set yet, applying the code fails with `400 Add N more eligible item(s) to get Y free with this coupon`.
+- **Auto-apply offers:** staff can mark a coupon "apply automatically". When the customer sends no `couponCode`, quote and checkout apply the auto-apply offer that saves the most, if the cart qualifies. A typed code always wins over an automatic offer.
 - One coupon per order.
 - A use is counted at checkout (online orders too, while unpaid) and given back when the order is cancelled or auto-expired.
 
@@ -1245,12 +1280,12 @@ A request for a bulk price. It is a lead for IrriKart staff, not an order: staff
 | `productId` | string | Optional. Product id or slug of a **live** product |
 | `quantity` | int | Required, 1 to 100000 |
 | `requirements` | string | Optional. Trimmed, max 2000 chars |
-| `targetPrice` | number | Optional, > 0. The customer's hoped-for price in rupees (per unit or total is not specified, so label it clearly in the UI) |
+| `targetPrice` | number | **Deprecated.** Accepted and ignored so older app builds keep working. Don't send it |
 
 Rule: **send `productId`, a non-empty `requirements`, or both.** With neither, the server returns 400 `Validation failed` with `fieldErrors.body: ["Pick a product or describe what you need"]`.
 
 ```json
-{ "productId": "cm2prd0001drip0000000001", "quantity": 50, "requirements": "Need delivery to Baramati before 1 Nov; GST invoice required.", "targetPrice": 4200 }
+{ "productId": "cm2prd0001drip0000000001", "quantity": 50, "requirements": "Need delivery to Baramati before 1 Nov; GST invoice required." }
 ```
 
 Response **201**:
@@ -1263,14 +1298,16 @@ Response **201**:
     "status": "NEW",
     "quantity": 50,
     "requirements": "Need delivery to Baramati before 1 Nov; GST invoice required.",
-    "targetPrice": 4200,
+    "targetPrice": null,
     "product": { "id": "cm2prd0001drip0000000001", "title": "Drip Irrigation Kit – 1 Acre", "slug": "drip-irrigation-kit-1-acre" },
     "createdAt": "2026-10-16T10:01:44.000Z"
   }
 }
 ```
 
-`product` is `{ id, title, slug }` (note: **`title`**, not `name`), or `null` for a requirements-only request. `requirements` and `targetPrice` may be null.
+`product` is `{ id, title, slug }` (note: **`title`**, not `name`), or `null` for a requirements-only request. `requirements` may be null. `targetPrice` is always null on new requests.
+
+Each new request is sent to the IrriKart team by email (`RFQ_NOTIFY_EMAILS`) and WhatsApp (`RFQ_NOTIFY_WHATSAPP`) with the customer's name, phone, email, product, quantity and requirements. A delivery failure never fails the request.
 
 | Status | Message | When |
 |---|---|---|
@@ -1512,7 +1549,7 @@ Steps 1 to 7 as in B, then:
 
 1. Entry points: a "Request bulk quote" button on the PDP (prefills `productId`), and a generic "Bulk enquiry" form (requirements only).
 2. Validate on the client: quantity is an integer 1 to 100000; requirements ≤ 2000 chars; product or non-empty requirements; target price > 0 if given.
-3. `POST /rfq { productId?, quantity, requirements?, targetPrice? }` → 201. Show "Submitted. Our team will contact you on <phone>".
+3. `POST /rfq { productId?, quantity, requirements? }` → 201. Show "Submitted. Our team will contact you on <phone>".
 4. "My quote requests": `GET /rfq`. Show the status chip (NEW / CONTACTED / CLOSED), quantity, product title and date.
 5. On 404 `Product not found`, the product went offline. Let the user send it as requirements-only.
 
@@ -1551,4 +1588,4 @@ Steps 1 to 7 as in B, then:
 13. **Coupon message format.** `Minimum cart value of 999 required` prints the raw decimal without ₹ (e.g. `999.5` is possible).
 14. **Category/brand `productCount`** includes hidden products, so it can disagree with list results.
 15. **Image URLs.** `scripts/check-catalog-api.js` asserts that image URLs are absolute, but no code converts legacy relative paths to absolute URLs. Confirm that every stored URL is an absolute Supabase URL.
-16. **RFQ `targetPrice` semantics.** Is it per unit or for the whole quantity? The schema doesn't say.
+16. ~~**RFQ `targetPrice` semantics.**~~ Resolved 2026-12-18: the field was dropped from the form.

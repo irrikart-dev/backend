@@ -94,6 +94,12 @@ export async function createShipmentForOrder(orderId) {
   }
 }
 
+/**
+ * Stores a Shiprocket status update and returns what the order side needs to act on it:
+ * { orderId, status (raw courier status), firstTime } — or null if no shipment matches.
+ * firstTime is false when the courier re-sends a status we already have, so the customer
+ * isn't notified twice.
+ */
 export async function recordWebhookEvent(payload) {
   const shiprocketShipmentId = payload?.shipment_id ? String(payload.shipment_id) : null;
   const awbNumber = payload?.awb ? String(payload.awb) : null;
@@ -107,9 +113,10 @@ export async function recordWebhookEvent(payload) {
 
   if (!shipment) {
     logger.warn({ payload }, 'shiprocket webhook: no matching shipment');
-    return;
+    return null;
   }
 
+  const firstTime = rawStatus ? !(await repository.hasTrackingEvent(shipment.id, rawStatus)) : false;
   await repository.addTrackingEvent(shipment.id, {
     status: rawStatus || 'UPDATE',
     description: payload?.status_detail ?? payload?.remark ?? null,
@@ -118,6 +125,7 @@ export async function recordWebhookEvent(payload) {
 
   const mapped = STATUS_MAP[rawStatus];
   if (mapped) await repository.updateStatus(shipment.id, mapped);
+  return { orderId: shipment.orderId, status: rawStatus, firstTime };
 }
 
 export async function getForOrder(orderId) {

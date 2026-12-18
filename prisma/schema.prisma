@@ -45,6 +45,10 @@ model User {
   status             UserStatus @default(ACTIVE)
   // Razorpay customer, created lazily at first online checkout — what saved cards/UPI hang off
   razorpayCustomerId String?    @unique
+  // set once the customer accepts the Terms and Privacy Policy in the app (after sign-in);
+  // termsVersion is the version they accepted, so a new version can ask again
+  termsAcceptedAt    DateTime?
+  termsVersion       String?
   createdAt          DateTime   @default(now())
   updatedAt          DateTime   @updatedAt
 
@@ -248,7 +252,7 @@ model ProductVariant {
   sku          String           @unique
   size         String?
   color        String?
-  unit         String           @default("piece") // piece | dozen | carton
+  unit         String           @default("piece") // piece | pack | meter | kg | litre (admin.validation.js)
   price        Decimal          @db.Decimal(10, 2)
   stock        Int              @default(0)
   reserved     Int              @default(0) // held by orders not yet CAPTURED; available = stock - reserved
@@ -400,6 +404,9 @@ enum PaymentMethod {
 model Order {
   id             String        @id @default(cuid())
   orderNumber    String        @unique
+  // GST invoice series, e.g. IRK/26-27/0001 — given once the order is confirmed
+  // (paid or COD), numbered per Indian financial year, see orders.invoice-number.js
+  invoiceNumber  String?       @unique
   userId         String
   user           User          @relation(fields: [userId], references: [id])
   // the cart this order was placed from — kept so payment confirmation can convert exactly
@@ -649,7 +656,8 @@ model RfqRequest {
 enum CouponType {
   FLAT
   PERCENT
-  // buy buyQty of an item, get getQty more of the same item free (value unused, 0)
+  // buy buyQty eligible units, get getQty more free (value unused, 0) — eligible units
+  // pool across lines, the cheapest ones go free; see discounts.service.js
   BUY_X_GET_Y
 }
 
@@ -660,6 +668,14 @@ model Coupon {
   value          Decimal    @db.Decimal(10, 2)
   buyQty         Int?
   getQty         Int?
+  // BUY_X_GET_Y only: which products count towards the offer. Both empty = every product.
+  // A category also covers its sub-categories.
+  eligibleProductIds  String[] @default([])
+  eligibleCategoryIds String[] @default([])
+  // BUY_X_GET_Y only: most units one order can get free; null = no cap
+  maxFreeUnits   Int?
+  // applied on its own at checkout when the cart qualifies — no code needed
+  autoApply      Boolean    @default(false)
   minCartValue   Decimal?   @db.Decimal(10, 2)
   usageLimit     Int?
   perUserLimit   Int?
@@ -765,4 +781,11 @@ model NotificationCampaign {
   createdAt  DateTime @default(now())
 
   @@index([createdAt])
+}
+
+// last invoice number used per Indian financial year ("26-27") — bumped atomically
+// when an order is confirmed, so the IRK/26-27/0001 series has no gaps or repeats
+model InvoiceCounter {
+  fy   String @id
+  last Int    @default(0)
 }

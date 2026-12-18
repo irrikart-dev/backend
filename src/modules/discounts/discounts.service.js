@@ -51,6 +51,10 @@ export async function listOffers(userId) {
       value: Number(c.value),
       buyQty: c.buyQty,
       getQty: c.getQty,
+      maxFreeUnits: c.maxFreeUnits,
+      eligibleProductIds: c.eligibleProductIds,
+      eligibleCategoryIds: c.eligibleCategoryIds,
+      autoApply: c.autoApply,
       minCartValue: c.minCartValue == null ? null : Number(c.minCartValue),
       expiresAt: c.expiresAt,
       firstOrderOnly: c.firstOrderOnly,
@@ -58,21 +62,100 @@ export async function listOffers(userId) {
     }));
 }
 
-/** lineItems: [{ quantity, unitPrice }] — buy-x-get-y works per line, so it needs them, not just the subtotal. */
-export function calculateDiscount(coupon, lineItems) {
+/** Whether a cart line counts towards a BUY_X_GET_Y coupon. Lines without product info (old callers) always count. */
+export function isEligible(coupon, line) {
+  const products = coupon.eligibleProductIds ?? [];
+  const categories = coupon.eligibleCategoryIds ?? [];
+  if (!products.length && !categories.length) return true;
+  if (line.productId && products.includes(line.productId)) return true;
+  return (line.categoryIds ?? []).some((id) => categories.includes(id));
+}
+
+/**
+ * Prices a coupon against the cart. lineItems: [{ variantId?, productId?, categoryIds?, quantity, unitPrice }].
+ *
+ * BUY_X_GET_Y pools every eligible unit in the cart — so buying one eligible product and
+ * adding a second eligible one clubs them into the offer — then, for each full set of
+ * (buy + get) units, the `get` cheapest units go free, up to maxFreeUnits.
+ *
+ * Returns { discount, freeItems: [{ variantId, quantity }], nudge } where nudge is the
+ * "add N more" hint when the cart is short of the next free unit.
+ */
+export function evaluateCoupon(coupon, lineItems) {
   const cartSubtotal = lineItems.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0);
-  const value = Number(coupon.value);
-  let raw;
-  if (coupon.type === 'BUY_X_GET_Y') {
-    // every (buy + get) units of the same variant, `get` of them are free; no mixing across items
-    const set = coupon.buyQty + coupon.getQty;
-    raw = lineItems.reduce((sum, i) => sum + Math.floor(i.quantity / set) * coupon.getQty * i.unitPrice, 0);
-    // a ₹0 apply would still burn a per-customer use at checkout
-    if (raw === 0) throw new BadRequestError(`Add ${set} of an item to use this coupon`);
-  } else {
-    raw = coupon.type === 'PERCENT' ? (cartSubtotal * value) / 100 : value;
+  if (coupon.type !== 'BUY_X_GET_Y') {
+    const value = Number(coupon.value);
+    const raw = coupon.type === 'PERCENT' ? (cartSubtotal * value) / 100 : value;
+    return { discount: Math.min(Math.round(raw), cartSubtotal), freeItems: [], nudge: null };
   }
-  return Math.min(Math.round(raw), cartSubtotal);
+
+  const set = coupon.buyQty + coupon.getQty;
+  // one entry per unit, dearest first, so the cheapest units are the ones given free
+  const units = lineItems
+    .filter((l) => isEligible(coupon, l))
+    .flatMap((l) => Array.from({ length: l.quantity }, () => ({ variantId: l.variantId, price: l.unitPrice })))
+    .sort((a, b) => b.price - a.price);
+  const cap = coupon.maxFreeUnits ?? Infinity;
+  const freeCount = Math.min(Math.floor(units.length / set) * coupon.getQty, cap);
+  const free = freeCount > 0 ? units.slice(-freeCount) : [];
+
+  const byVariant = new Map();
+  for (const u of free) byVariant.set(u.variantId, (byVariant.get(u.variantId) ?? 0) + 1);
+  const discount = Math.min(Math.round(free.reduce((sum, u) => sum + u.price, 0)), cartSubtotal);
+
+  let nudge = null;
+  if (freeCount < cap) {
+    const need = set - (units.length % set);
+    const items = (n) => `${n} more eligible item${n === 1 ? '' : 's'}`;
+    nudge = `Add ${items(need)} to get ${coupon.getQty} free`;
+  }
+  return {
+    discount,
+    freeItems: [...byVariant].filter(([id]) => id).map(([variantId, quantity]) => ({ variantId, quantity })),
+    nudge,
+  };
+}
+
+/** The discount alone. Throws for a buy-x-get-y coupon the cart doesn't qualify for yet. */
+export function calculateDiscount(coupon, lineItems) {
+  const { discount, nudge } = evaluateCoupon(coupon, lineItems);
+  // a ₹0 apply would still burn a per-customer use at checkout
+  if (coupon.type === 'BUY_X_GET_Y' && discount === 0) {
+    throw new BadRequestError(nudge ? `${nudge} with this coupon` : 'Your cart does not qualify for this coupon');
+  }
+  return discount;
+}
+
+/**
+ * The best auto-apply coupon for this cart, or null. Each candidate goes through the
+ * same checks as a typed code; ones the cart or customer don't qualify for are skipped.
+ */
+export async function bestAutoCoupon(userId, lineItems) {
+  const cartSubtotal = lineItems.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0);
+  const candidates = await repository.listAutoApply(userId, new Date());
+  let best = null;
+  for (const c of candidates) {
+    try {
+      const coupon = await validateCoupon(c.code, { userId, cartSubtotal });
+      const result = evaluateCoupon(coupon, lineItems);
+      if (result.discount > 0 && (!best || result.discount > best.result.discount)) best = { coupon, result };
+    } catch {
+      // not usable by this customer right now — try the next one
+    }
+  }
+  return best;
+}
+
+/** Offers the cart could still unlock: the nudge for each auto-apply buy-x-get-y offer it doesn't fully use. */
+export async function offerHints(userId, lineItems, appliedCouponId) {
+  const candidates = await repository.listAutoApply(userId, new Date());
+  const hints = [];
+  for (const c of candidates) {
+    if (c.type !== 'BUY_X_GET_Y' || c.id === appliedCouponId) continue;
+    const { nudge } = evaluateCoupon(c, lineItems);
+    if (nudge && lineItems.some((l) => isEligible(c, l))) hints.push({ code: c.code, description: c.description, message: nudge });
+  }
+  return hints;
 }
 
 export function recordUsage(tx, { couponId, userId, orderId }) {
@@ -93,6 +176,10 @@ function toCouponDto(c, stats) {
     value: Number(c.value),
     buyQty: c.buyQty,
     getQty: c.getQty,
+    eligibleProductIds: c.eligibleProductIds,
+    eligibleCategoryIds: c.eligibleCategoryIds,
+    maxFreeUnits: c.maxFreeUnits,
+    autoApply: c.autoApply,
     minCartValue: c.minCartValue == null ? null : Number(c.minCartValue),
     usageLimit: c.usageLimit,
     perUserLimit: c.perUserLimit,

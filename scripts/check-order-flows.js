@@ -361,7 +361,10 @@ assert.ok(!(await offerCodes(user.id)).includes(`TEN${tag}`.toUpperCase()), 'unl
 // buy 2 get 1: every 3 units of one item, 1 free; lines don't pool; a cart that earns nothing is refused
 const b2g1 = await discounts.createCoupon({ code: `B2G1${tag}`, type: 'BUY_X_GET_Y', value: 0, buyQty: 2, getQty: 1 });
 assert.equal(discounts.calculateDiscount(b2g1, [{ quantity: 7, unitPrice: 100 }, { quantity: 2, unitPrice: 50 }]), 200);
-assert.throws(() => discounts.calculateDiscount(b2g1, [{ quantity: 2, unitPrice: 100 }, { quantity: 2, unitPrice: 50 }]), /Add 3 of an item/);
+// eligible units pool across lines: 4 units = one set, the cheapest unit goes free
+assert.equal(discounts.calculateDiscount(b2g1, [{ quantity: 2, unitPrice: 100 }, { quantity: 2, unitPrice: 50 }]), 50);
+assert.throws(() => discounts.calculateDiscount(b2g1, [{ quantity: 2, unitPrice: 100 }]), /Add 1 more eligible item/);
+assert.equal(discounts.calculateDiscount({ ...b2g1, maxFreeUnits: 1 }, [{ quantity: 9, unitPrice: 100 }]), 100);
 await assert.rejects(discounts.updateCoupon(b2g1.id, { buyQty: null }), /quantities are required/);
 await assert.rejects(discounts.updateCoupon(b2g1.id, { type: 'FLAT' }), /more than 0/);
 
@@ -407,7 +410,7 @@ assert.equal(discounts.calculateDiscount({ type: 'PERCENT', value: 10 }, lines([
 assert.equal(discounts.calculateDiscount({ type: 'PERCENT', value: 100 }, lines([2, 100])), 200);
 const b1g1 = { type: 'BUY_X_GET_Y', value: 0, buyQty: 1, getQty: 1 };
 assert.equal(discounts.calculateDiscount(b1g1, lines([3, 100])), 100);
-assert.equal(discounts.calculateDiscount(b1g1, lines([2, 100], [2, 40])), 140);
+assert.equal(discounts.calculateDiscount(b1g1, lines([2, 100], [2, 40])), 80);
 assert.equal(discounts.calculateDiscount({ type: 'BUY_X_GET_Y', value: 0, buyQty: 2, getQty: 2 }, lines([8, 10])), 40);
 
 // a coupon that would take the order under ₹1 is refused at checkout, not placed at ₹0
@@ -417,7 +420,7 @@ await assert.rejects(orders.checkout(user, { addressId: address.id, paymentMetho
 
 // buy-x-get-y end to end: quote and order agree; a cart that doesn't qualify is refused
 const bogo = await discounts.createCoupon({ code: `BOGO${tag}`, type: 'BUY_X_GET_Y', value: 0, buyQty: 1, getQty: 1, usageLimit: 1, perUserLimit: 1, listed: true });
-await assert.rejects(orders.quote(user.id, { couponCode: bogo.code }), /Add 2 of an item/);
+await assert.rejects(orders.quote(user.id, { couponCode: bogo.code }), /Add 1 more eligible item/);
 await cart.addItem(user.id, { variantId: cheap.variantId, quantity: 3 }); // 4 in cart
 const bq = await orders.quote(user.id, { couponCode: bogo.code });
 assert.deepEqual([bq.subtotal, bq.discount, bq.total, bq.couponCode], [400, 200, 200, bogo.code]);

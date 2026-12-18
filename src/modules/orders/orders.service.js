@@ -13,6 +13,7 @@ import * as shipping from '../shipping/shipping.service.js';
 import * as vendorsService from '../vendors/vendors.service.js';
 import * as returns from '../returns/returns.service.js';
 import * as notifications from '../notifications/notifications.service.js';
+import { assignInvoiceNumber } from './orders.invoice-number.js';
 import logger from '../../common/utils/logger.js';
 import { BadRequestError, ConflictError, NotFoundError } from '../../common/errors/AppError.js';
 
@@ -122,6 +123,9 @@ async function priceCart(userId, cart, couponCode) {
     const unitPrice = Number(variant.price);
     lineItems.push({
       variantId: variant.id,
+      // product + its category and parent — what buy-x-get-y eligibility matches on
+      productId: variant.product.id,
+      categoryIds: [variant.product.categoryId, variant.product.category?.parentId].filter(Boolean),
       quantity: item.quantity,
       unitPrice,
       totalPrice: unitPrice * item.quantity,
@@ -134,12 +138,31 @@ async function priceCart(userId, cart, couponCode) {
 
   let coupon = null;
   let discount = 0;
+  let freeItems = [];
+  let autoApplied = false;
   if (couponCode) {
     coupon = await discounts.validateCoupon(couponCode, { userId, cartSubtotal: subtotal });
     discount = discounts.calculateDiscount(coupon, lineItems);
+    freeItems = discounts.evaluateCoupon(coupon, lineItems).freeItems;
+  } else {
+    // no code typed: the best auto-apply offer the cart qualifies for (e.g. buy 1 get 1)
+    const best = await discounts.bestAutoCoupon(userId, lineItems);
+    if (best) {
+      ({ coupon } = best);
+      ({ discount, freeItems } = best.result);
+      autoApplied = true;
+    }
   }
 
-  return { lineItems, subtotal, coupon, discount, totalAmount: Math.max(Math.round(subtotal - discount), 0) };
+  return {
+    lineItems,
+    subtotal,
+    coupon,
+    discount,
+    freeItems,
+    autoApplied,
+    totalAmount: Math.max(Math.round(subtotal - discount), 0),
+  };
 }
 
 /** Checkout summary for the app before it places the order — same maths checkout uses. */
@@ -152,6 +175,13 @@ export async function quote(userId, { couponCode } = {}) {
     discount: p.discount,
     total: p.totalAmount,
     couponCode: p.coupon?.code ?? null,
+    couponDescription: p.coupon?.description ?? null,
+    // true when the server picked the offer itself (no code typed)
+    couponAutoApplied: p.autoApplied,
+    // units a buy-x-get-y offer makes free: [{ variantId, quantity }]
+    freeItems: p.freeItems,
+    // "Add 1 more eligible item to get 1 free" for auto-apply offers the cart is close to
+    offerHints: await discounts.offerHints(userId, p.lineItems, p.coupon?.id),
     // GST already included in the prices, split out by rate
     tax: taxBreakup(p.lineItems, p.totalAmount),
     currency: 'INR',
@@ -217,6 +247,7 @@ function assertCodEligible(totalAmount) {
 async function placeCodOrder(orderFields, coupon) {
   const order = await prisma.$transaction(async (tx) => {
     const created = await repository.createOrder({ ...orderFields, status: 'CONFIRMED' }, tx);
+    created.invoiceNumber = await assignInvoiceNumber(created.id, tx);
     for (const item of orderFields.items) {
       await inventory.reserveStock(tx, item.variantId, item.quantity, created.id);
       await inventory.commitReservedStock(tx, item.variantId, item.quantity, created.id);
@@ -398,6 +429,42 @@ export async function advanceOrderForAdmin(orderId, target) {
   return getOrderForAdmin(orderId);
 }
 
+// courier statuses (Shiprocket webhook) -> the order status they prove the parcel reached
+const COURIER_TO_ORDER = {
+  'PICKED UP': 'SHIPPED',
+  SHIPPED: 'SHIPPED',
+  'IN TRANSIT': 'SHIPPED',
+  'OUT FOR DELIVERY': 'SHIPPED',
+  DELIVERED: 'DELIVERED',
+};
+
+/**
+ * Applies a courier status to its order: walks it forward through the steps it skipped
+ * (a picked-up parcel was packed and shipped, a delivered one shipped first), each step
+ * notifying the customer as an admin/vendor update would. "Out for delivery" also gets
+ * its own notification, once. Never throws — the webhook must always be acknowledged.
+ */
+export async function applyCourierStatus({ orderId, status, firstTime }) {
+  try {
+    const target = COURIER_TO_ORDER[status];
+    if (!target) return;
+    const order = await repository.findById(orderId);
+    if (!order) return;
+    const steps = ['CONFIRMED', 'PACKED', 'SHIPPED', 'DELIVERED'];
+    let current = order;
+    while (steps.indexOf(current.status) !== -1 && steps.indexOf(current.status) < steps.indexOf(target)) {
+      const next = NEXT_STATUS[current.status];
+      await advance(current, next, current.acceptedAt ? {} : { acceptedAt: new Date() });
+      current = { ...current, status: next, acceptedAt: current.acceptedAt ?? new Date() };
+    }
+    if (status === 'OUT FOR DELIVERY' && firstTime && current.status === 'SHIPPED') {
+      await notifications.notifyOrderEvent(orderId, 'ORDER_OUT_FOR_DELIVERY');
+    }
+  } catch (err) {
+    logger.error({ err, orderId, status }, 'courier status not applied to order');
+  }
+}
+
 /** Puts a past order's lines back in the cart — see cart.service.js mergeItems. */
 export async function reorder(userId, orderId) {
   const order = await repository.findByIdForUser(orderId, userId);
@@ -451,6 +518,8 @@ function toOrderSummaryDto(order) {
   return {
     id: order.id,
     orderNumber: order.orderNumber,
+    // GST invoice number (IRK/26-27/0001) — null until the order is confirmed
+    invoiceNumber: order.invoiceNumber ?? null,
     status: order.status,
     paymentMethod: order.paymentMethod,
     // latest gateway attempt for online orders (CREATED / CAPTURED / FAILED); null for COD
@@ -598,6 +667,8 @@ export async function getOrderForInvoice(orderId, { userId } = {}) {
   const order = userId ? await repository.findByIdForUser(orderId, userId) : await repository.findByIdForAdmin(orderId);
   if (!order) throw new NotFoundError('Order not found');
   if (!INVOICEABLE.includes(order.status)) throw new ConflictError(`No invoice for a ${order.status.toLowerCase()} order`);
+  // orders confirmed before the invoice series existed get their number on first download
+  if (!order.invoiceNumber) order.invoiceNumber = await assignInvoiceNumber(order.id);
   const vendor = await vendorsService.getVendorById(order.vendorId);
   return { order: toOrderDto(order), vendor };
 }

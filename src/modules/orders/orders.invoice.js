@@ -19,7 +19,10 @@ export function renderInvoice({ order, vendor }) {
     doc.fontSize(10).font('Helvetica').text('Tax Invoice / Bill of Supply', 50, 75);
     doc
       .fontSize(10)
-      .text(`Invoice for order ${order.orderNumber}`, 300, 50, { align: 'right' })
+      .font('Helvetica-Bold')
+      .text(`Invoice No: ${order.invoiceNumber ?? '-'}`, 300, 50, { align: 'right' })
+      .font('Helvetica')
+      .text(`Order: ${order.orderNumber}`, { align: 'right' })
       .text(`Order date: ${new Date(order.createdAt).toLocaleDateString('en-IN')}`, { align: 'right' })
       .text(`Payment: ${order.paymentMethod === 'COD' ? 'Cash on delivery' : 'Prepaid (online)'}`, { align: 'right' });
 

@@ -15,7 +15,7 @@ router.use(authenticate, loadUser);
  *     tags: [RFQ]
  *     summary: Request a bulk quote — staff follow up by email/phone
  *     description: >
- *       Body { productId?, quantity, requirements?, targetPrice? }. Needs a productId,
+ *       Body { productId?, quantity, requirements? }. Needs a productId,
  *       requirements, or both. A hidden or unsellable product is a 404.
  *     security: [{ bearerAuth: [] }]
  *     responses:

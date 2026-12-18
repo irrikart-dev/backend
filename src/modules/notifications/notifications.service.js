@@ -1,6 +1,7 @@
 import repository from './notifications.repository.js';
 import * as email from './channels/email.channel.js';
 import { push } from './channels/push.channel.js';
+import * as whatsapp from './channels/whatsapp.channel.js';
 import env from '../../config/env.js';
 import logger from '../../common/utils/logger.js';
 import { AppError, NotFoundError } from '../../common/errors/AppError.js';
@@ -83,6 +84,87 @@ export async function notifyUser(userId, { type, title, body, data = {}, emailHt
   }
 }
 
+// ---- staff alerts ----
+
+const istTime = (d) =>
+  new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+
+/** The one bulk-enquiry message staff get, as label/value rows — same content on email and WhatsApp. */
+export function rfqAlertFields(rfq) {
+  const c = rfq.user ?? rfq.customer ?? {};
+  return [
+    ['Customer', c.name || 'Not given'],
+    ['Phone', c.phone || 'Not given'],
+    ['Email', c.email || 'Not given'],
+    ['Product', rfq.product?.title || 'Not linked to a product'],
+    ['Quantity', String(rfq.quantity)],
+    ['Requirements', rfq.requirements || 'None'],
+    ['Received', istTime(rfq.createdAt ?? Date.now())],
+  ];
+}
+
+/**
+ * Tells staff about a new bulk enquiry on every configured channel: email to
+ * RFQ_NOTIFY_EMAILS and WhatsApp to RFQ_NOTIFY_WHATSAPP. Never throws — the enquiry
+ * is already saved and visible in the admin inbox either way. Returns what was sent.
+ */
+export async function notifyStaffOfRfq(rfq) {
+  const fields = rfqAlertFields(rfq);
+  const text = fields.map(([k, v]) => `${k}: ${v}`).join('\n');
+  const jobs = [];
+
+  if (env.MSG91_TEMPLATE_TRANSACTIONAL && env.MSG91_AUTH_KEY) {
+    const rows = fields
+      .map(
+        ([k, v]) =>
+          `<tr><td style="padding:6px 12px 6px 0;color:#5b6168;vertical-align:top;white-space:nowrap">${escapeHtml(k)}</td>` +
+          `<td style="padding:6px 0;color:#14181c;font-weight:600">${escapeHtml(v).replace(/\n/g, '<br>')}</td></tr>`
+      )
+      .join('');
+    for (const to of env.RFQ_NOTIFY_EMAILS) {
+      jobs.push(
+        sendEmail({
+          to,
+          name: 'IrriKart team',
+          templateId: env.MSG91_TEMPLATE_TRANSACTIONAL,
+          variables: {
+            name: 'team',
+            title: 'New bulk enquiry',
+            body: `A customer asked for a bulk quote on the IrriKart app.<br><br><table style="border-collapse:collapse">${rows}</table>`,
+            preheader: escapeHtml(text.replace(/\n/g, ' · ')),
+            order_number: '',
+          },
+        }).then(() => `email:${to}`)
+      );
+    }
+  }
+
+  if (env.MSG91_AUTH_KEY && env.MSG91_WHATSAPP_NUMBER && env.MSG91_WHATSAPP_TEMPLATE_RFQ && env.RFQ_NOTIFY_WHATSAPP.length) {
+    // template variables 1-6, in rfqAlertFields order (Received is the template's own send time)
+    const params = fields.slice(0, 6).map(([, v]) => v);
+    jobs.push(
+      whatsapp
+        .sendTemplate({ to: env.RFQ_NOTIFY_WHATSAPP, template: env.MSG91_WHATSAPP_TEMPLATE_RFQ, params })
+        .then(({ data }) => {
+          if (data?.hasError || data?.status === 'fail') throw Object.assign(new Error('MSG91 rejected the WhatsApp message'), { response: { data } });
+          return `whatsapp:${env.RFQ_NOTIFY_WHATSAPP.join(',')}`;
+        })
+    );
+  }
+
+  if (!jobs.length) {
+    logger.warn({ rfqId: rfq.id }, 'bulk enquiry alert not sent — no email or WhatsApp channel configured');
+    return [];
+  }
+  const results = await Promise.allSettled(jobs);
+  for (const r of results) {
+    if (r.status === 'rejected') {
+      logger.error({ err: r.reason?.message, body: r.reason?.response?.data, rfqId: rfq.id }, 'bulk enquiry alert failed');
+    }
+  }
+  return results.filter((r) => r.status === 'fulfilled').map((r) => r.value);
+}
+
 // ---- order lifecycle copy ----
 
 const rupees = (n) => `₹${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
@@ -137,6 +219,10 @@ export const ORDER_COPY = {
   ORDER_SHIPPED: (o) => [
     'Your order is on its way',
     `${o.orderNumber} has shipped${o.shipment?.awbNumber ? ` — tracking number ${o.shipment.awbNumber}` : ''}.`,
+  ],
+  ORDER_OUT_FOR_DELIVERY: (o) => [
+    'Out for delivery',
+    `${o.orderNumber} is out for delivery today. Please keep your phone handy for the delivery partner.`,
   ],
   ORDER_DELIVERED: (o) => [
     'Order delivered',

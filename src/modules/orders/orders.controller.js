@@ -41,7 +41,7 @@ async function sendInvoice(res, invoiceData) {
   const pdf = await renderInvoice(invoiceData);
   res
     .set('Content-Type', 'application/pdf')
-    .set('Content-Disposition', `attachment; filename="invoice-${invoiceData.order.orderNumber}.pdf"`)
+    .set('Content-Disposition', `attachment; filename="invoice-${(invoiceData.order.invoiceNumber ?? invoiceData.order.orderNumber).replace(/\//g, '-')}.pdf"`)
     .send(pdf);
 }
 

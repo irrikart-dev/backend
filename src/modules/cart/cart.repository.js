@@ -9,7 +9,14 @@ const cartInclude = {
     include: {
       variant: {
         include: {
-          product: { include: { images: { take: 1, orderBy: { position: 'asc' } }, vendor: sellableVendor } },
+          product: {
+            include: {
+              images: { take: 1, orderBy: { position: 'asc' } },
+              vendor: sellableVendor,
+              // buy-x-get-y offers can target a category or its parent
+              category: { select: { parentId: true } },
+            },
+          },
           // a pack's availability comes from the variant it packs
           packOf: true,
         },

@@ -7,6 +7,11 @@ const couponFields = {
   value: z.number().nonnegative(),
   buyQty: z.number().int().positive().nullable().optional(),
   getQty: z.number().int().positive().nullable().optional(),
+  // BUY_X_GET_Y only — empty lists = every product
+  eligibleProductIds: z.array(z.string().min(1)).max(500).optional(),
+  eligibleCategoryIds: z.array(z.string().min(1)).max(200).optional(),
+  maxFreeUnits: z.number().int().positive().nullable().optional(),
+  autoApply: z.boolean().optional(),
   minCartValue: z.number().nonnegative().nullable().optional(),
   usageLimit: z.number().int().positive().nullable().optional(),
   perUserLimit: z.number().int().positive().nullable().optional(),

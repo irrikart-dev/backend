@@ -37,6 +37,10 @@ export default {
     return prisma.shipment.update({ where: { id: shipmentId }, data: { status } });
   },
 
+  hasTrackingEvent(shipmentId, status) {
+    return prisma.shipmentTrackingEvent.count({ where: { shipmentId, status } }).then((n) => n > 0);
+  },
+
   addTrackingEvent(shipmentId, { status, description, occurredAt }) {
     return prisma.shipmentTrackingEvent.create({
       data: { shipmentId, status, description: description ?? null, occurredAt },

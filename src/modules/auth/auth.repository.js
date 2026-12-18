@@ -8,6 +8,9 @@ export const createFromFirebase = ({ firebaseUid, phone, email }) =>
 
 export const updateName = (id, name) => prisma.user.update({ where: { id }, data: { name } });
 
+export const acceptTerms = (id, version) =>
+  prisma.user.update({ where: { id }, data: { termsAcceptedAt: new Date(), termsVersion: version } });
+
 // One transaction: anything that can be deleted is; rows that orders still
 // reference (the user, carts, addresses) are kept but stripped of identity.
 export const anonymiseAndPurge = (userId) =>

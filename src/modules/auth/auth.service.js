@@ -23,6 +23,13 @@ export function logoutAllDevices(firebaseUid) {
   return firebaseAuth.revokeRefreshTokens(firebaseUid);
 }
 
+// the app's post-sign-in Terms screen. Syncs first so it works even if this is the
+// very first call after sign-up (the app's own sync may still be in flight).
+export async function acceptTerms(decodedToken, { version }) {
+  const user = await syncFirebaseUser(decodedToken);
+  return repository.acceptTerms(user.id, version);
+}
+
 export function updateProfile(userId, { name }) {
   return repository.updateName(userId, name);
 }

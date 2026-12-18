@@ -2,7 +2,7 @@ import { Router } from 'express';
 import * as controller from './auth.controller.js';
 import { authenticate, loadUser } from '../../common/middlewares/auth.js';
 import { validate } from '../../common/middlewares/validate.js';
-import { updateProfileSchema } from './auth.validation.js';
+import { acceptTermsSchema, updateProfileSchema } from './auth.validation.js';
 
 const router = Router();
 
@@ -72,6 +72,17 @@ router.patch('/me', authenticate, loadUser, validate(updateProfileSchema), contr
  *       200: { description: Account deleted }
  *       403: { description: Admin/vendor accounts must be deleted by support }
  */
+/**
+ * @openapi
+ * /auth/terms:
+ *   post:
+ *     tags: [Auth]
+ *     summary: Record that the caller accepted the Terms and Privacy Policy
+ *     description: Body { version }. Shown once after sign-in; GET /auth/me returns termsAcceptedAt and termsVersion.
+ *     security: [{ bearerAuth: [] }]
+ */
+router.post('/terms', authenticate, validate(acceptTermsSchema), controller.acceptTerms);
+
 router.delete('/account', authenticate, controller.deleteAccount);
 
 export default router;

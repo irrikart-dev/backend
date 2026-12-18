@@ -40,6 +40,18 @@ export default {
     });
   },
 
+  // coupons the checkout applies on its own: live, auto-apply, and public or this customer's
+  listAutoApply(userId, now) {
+    return prisma.coupon.findMany({
+      where: {
+        active: true,
+        autoApply: true,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        AND: [{ OR: [{ customerId: null }, { customerId: userId }] }],
+      },
+    });
+  },
+
   async usageCounts(couponIds, userId) {
     const [all, mine] = await Promise.all([
       prisma.couponUsage.groupBy({ by: ['couponId'], where: { couponId: { in: couponIds } }, _count: true }),
