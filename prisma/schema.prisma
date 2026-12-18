@@ -252,7 +252,7 @@ model ProductVariant {
   sku          String           @unique
   size         String?
   color        String?
-  unit         String           @default("piece") // piece | pack | meter | kg | litre (admin.validation.js)
+  unit         String           @default("piece") // piece | pack | meter | kg (admin.validation.js)
   price        Decimal          @db.Decimal(10, 2)
   stock        Int              @default(0)
   reserved     Int              @default(0) // held by orders not yet CAPTURED; available = stock - reserved

@@ -15,8 +15,8 @@ const shippingDims = {
 };
 
 // how a variant is sold; a pack's size (items in one pack) is `unitsPerPack`
-// client's standard units (Dec 2026): piece, pack, meter, kg, litre — set/box/dozen are gone
-const productUnit = z.enum(['piece', 'pack', 'meter', 'kg', 'litre']);
+// client's standard units (Dec 2026): piece, pack, meter, kg — set/box/dozen/litre are gone
+const productUnit = z.enum(['piece', 'pack', 'meter', 'kg']);
 const unitsPerPack = z.number().int().min(2).max(10000).optional();
 
 // shared with vendors.validation.js's vendorCreateProductSchema — the vendor-scoped
