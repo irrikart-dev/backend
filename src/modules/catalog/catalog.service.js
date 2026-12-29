@@ -224,6 +224,12 @@ export async function getPublicProduct(idOrSlug) {
 
 // ---- wishlist / recently viewed (caller's own; hidden products drop out silently) ----
 
+// getPublicProduct's 404 rule without loading the whole product
+async function assertPublicProduct(id) {
+  const row = await repository.getProductSellability(id);
+  if (!row || !isProductSellable(row, row.vendor)) throw new NotFoundError('Product not found');
+}
+
 function visibleProducts(rows) {
   return rows
     .map((r) => r.product)
@@ -236,7 +242,7 @@ export async function listWishlist(userId) {
 }
 
 export async function addToWishlist(userId, productId) {
-  await getPublicProduct(productId);
+  await assertPublicProduct(productId);
   await repository.addWishlistItem(userId, productId);
   return listWishlist(userId);
 }
@@ -249,7 +255,7 @@ export async function removeFromWishlist(userId, productId) {
 const RECENTLY_VIEWED_LIMIT = 20;
 
 export async function recordView(userId, productId) {
-  await getPublicProduct(productId);
+  await assertPublicProduct(productId);
   await repository.recordView(userId, productId);
 }
 
@@ -457,7 +463,8 @@ function newVariant(v) {
 
 /** The first of `skus` some variant already has, or undefined. */
 async function firstTakenSku(skus) {
-  for (const sku of skus) if (await repository.getVariantBySku(sku)) return sku;
+  const found = await Promise.all(skus.map((sku) => repository.getVariantBySku(sku)));
+  return skus.find((_, i) => found[i]);
 }
 
 // `strictSku` (bulk import): a SKU the sheet gives that already exists means the row was
@@ -500,9 +507,9 @@ export async function createProduct(input, { strictSku = false } = {}) {
     imageUrls: [input.imageUrl, ...(input.galleryUrls ?? [])].filter(Boolean),
   });
 
-  for (const variant of row.variants) {
-    if (variant.stock > 0) await inventoryService.recordAdjustment(variant.id, variant.stock, 'manual');
-  }
+  await Promise.all(
+    row.variants.filter((v) => v.stock > 0).map((v) => inventoryService.recordAdjustment(v.id, v.stock, 'manual'))
+  );
 
   return toProductDto(row);
 }

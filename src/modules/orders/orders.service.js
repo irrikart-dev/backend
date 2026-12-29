@@ -15,6 +15,7 @@ import * as returns from '../returns/returns.service.js';
 import * as notifications from '../notifications/notifications.service.js';
 import { assignInvoiceNumber } from './orders.invoice-number.js';
 import logger from '../../common/utils/logger.js';
+import { runInBackground } from '../../common/utils/background.js';
 import { BadRequestError, ConflictError, NotFoundError } from '../../common/errors/AppError.js';
 
 function generateOrderNumber() {
@@ -270,8 +271,8 @@ async function placeCodOrder(orderFields, coupon) {
     return created;
   });
 
-  void shipping.createShipmentForOrder(order.id);
-  await notifications.notifyOrderEvent(order.id, 'ORDER_CONFIRMED');
+  runInBackground(shipping.createShipmentForOrder(order.id));
+  runInBackground(notifications.notifyOrderEvent(order.id, 'ORDER_CONFIRMED'));
 
   return {
     orderId: order.id,
@@ -335,7 +336,7 @@ async function cancel(order, { by, reason }) {
 
   const refund =
     stockCommitted && order.paymentMethod === 'ONLINE' ? await payments.refundOrder(order.id, { reason }) : null;
-  await notifications.notifyOrderEvent(order.id, 'ORDER_CANCELLED', { refund });
+  runInBackground(notifications.notifyOrderEvent(order.id, 'ORDER_CANCELLED', { refund }));
   return { refundStatus: refund?.status ?? null };
 }
 

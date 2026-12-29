@@ -9,6 +9,7 @@ import * as shipping from '../shipping/shipping.service.js';
 import * as vendorsService from '../vendors/vendors.service.js';
 import * as notifications from '../notifications/notifications.service.js';
 import logger from '../../common/utils/logger.js';
+import { runInBackground } from '../../common/utils/background.js';
 import { AppError, BadRequestError, ConflictError, NotFoundError } from '../../common/errors/AppError.js';
 import { assignInvoiceNumber } from '../orders/orders.invoice-number.js';
 
@@ -156,12 +157,12 @@ async function captureOrder(payment, entity) {
   }
   if (outcome !== 'captured') return;
 
-  // both outside the transaction — network calls (Shiprocket, Razorpay Route
-  // transfer) that must never be allowed to undo or delay the payment
-  // confirmation above. Each logs and swallows its own failures.
-  void shipping.createShipmentForOrder(payment.orderId);
+  // all outside the transaction — network calls (Shiprocket, push/email, Razorpay Route
+  // transfer) that must never be allowed to undo the payment confirmation above. Each
+  // logs and swallows its own failures. Only the transfer moves money, so only it is awaited.
+  runInBackground(shipping.createShipmentForOrder(payment.orderId));
+  runInBackground(notifications.notifyOrderEvent(payment.orderId, 'ORDER_CONFIRMED'));
   await transferToVendor(payment, entity);
-  await notifications.notifyOrderEvent(payment.orderId, 'ORDER_CONFIRMED');
 }
 
 // splits the vendor's cut to their Razorpay Route account. Deliberately outside the

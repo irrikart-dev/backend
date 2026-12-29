@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/node';
 import { firebaseAuth } from '../../config/firebase.js';
 import { prisma } from '../../config/db.js';
+import { runInBackground } from '../utils/background.js';
 import { UnauthorizedError, ForbiddenError } from '../errors/AppError.js';
 
 // verifies a Firebase ID token, attaches req.firebaseUser (raw decoded claims).
@@ -17,6 +18,11 @@ export async function authenticate(req, res, next) {
   if (!header?.startsWith('Bearer ')) {
     return next(new UnauthorizedError('Missing token'));
   }
+
+  // On a cold instance connecting to the DB takes 1-2s: do it while Firebase checks the
+  // token, not after. No-op once connected; if it fails, the next query connects again.
+  // Not done at boot, where Vercel can freeze the instance halfway through connecting.
+  runInBackground(prisma.$connect());
 
   try {
     const token = header.split(' ')[1];

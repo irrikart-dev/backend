@@ -64,8 +64,8 @@ async function emailUser(user, { title, body, data, html = '' }) {
 /**
  * Notifies one user: stores it for the in-app notification centre, then pushes it to
  * their devices and emails it. Never throws — a notification failing must not undo
- * the order/payment change that triggered it. Awaited by callers rather than fired
- * off, because Vercel may freeze the function as soon as the response is sent.
+ * the order/payment change that triggered it. Callers either await it or hand it to
+ * runInBackground; a bare un-awaited call can be frozen by Vercel after the response.
  */
 export async function notifyUser(userId, { type, title, body, data = {}, emailHtml }) {
   try {

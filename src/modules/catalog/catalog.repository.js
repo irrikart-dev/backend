@@ -228,11 +228,8 @@ export default {
   },
 
   addWishlistItem(userId, productId) {
-    return prisma.wishlistItem.upsert({
-      where: { userId_productId: { userId, productId } },
-      create: { userId, productId },
-      update: {},
-    });
+    // one INSERT … ON CONFLICT DO NOTHING; upsert would take several round trips
+    return prisma.wishlistItem.createMany({ data: [{ userId, productId }], skipDuplicates: true });
   },
 
   removeWishlistItem(userId, productId) {
@@ -258,6 +255,14 @@ export default {
 
   getProductById(id) {
     return prisma.product.findUnique({ where: { id }, include: productInclude });
+  },
+
+  // only what isProductSellable needs
+  getProductSellability(id) {
+    return prisma.product.findUnique({
+      where: { id },
+      select: { status: true, vendor: { select: { status: true, razorpayAccountId: true, routeStatus: true } } },
+    });
   },
 
   getProductByIdOrSlug(idOrSlug) {

@@ -1,6 +1,7 @@
 import repository from './rfq.repository.js';
 import * as catalogService from '../catalog/catalog.service.js';
 import * as notifications from '../notifications/notifications.service.js';
+import { runInBackground } from '../../common/utils/background.js';
 import { NotFoundError } from '../../common/errors/AppError.js';
 
 // An RFQ is a bulk-quote lead, not an order: nothing here touches cart, stock or
@@ -33,9 +34,7 @@ export async function createRfq(userId, { productId, quantity, requirements }) {
     quantity,
     requirements: requirements || null,
   });
-  // awaited, not fired off: Vercel may freeze the function once the response is sent.
-  // notifyStaffOfRfq never throws.
-  await notifications.notifyStaffOfRfq(row);
+  runInBackground(notifications.notifyStaffOfRfq(row));
   return toCustomerDto(row);
 }
 

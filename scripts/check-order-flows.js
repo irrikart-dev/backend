@@ -20,6 +20,7 @@ axios.defaults.adapter = async () => {
 };
 
 const { prisma } = await import('../src/config/db.js');
+const { settleBackground } = await import('../src/common/utils/background.js');
 const { paymentProvider } = await import('../src/modules/payments/providers/index.js');
 const orders = await import('../src/modules/orders/orders.service.js');
 const payments = await import('../src/modules/payments/payments.service.js');
@@ -468,12 +469,14 @@ await notifications.registerDevice(user.id, { fcmToken: liveToken, platform: 'an
 await notifications.registerDevice(user.id, { fcmToken: deadToken, platform: 'ios' });
 await cart.addItem(user.id, { variantId: cheap.variantId, quantity: 1 });
 const notified = await orders.checkout(user, { addressId: address.id, paymentMethod: 'COD' });
+await settleBackground(); // notifications go out after checkout returns
 const confirmPush = pushes.at(-1);
 assert.deepEqual(confirmPush.tokens.sort(), [deadToken, liveToken].sort());
 assert.equal(confirmPush.message.data.orderId, notified.orderId);
 assert.equal(confirmPush.message.data.type, 'ORDER_CONFIRMED');
 assert.equal(await prisma.deviceToken.count({ where: { fcmToken: deadToken } }), 0, 'dead token kept');
 await orders.cancelOrderByAdmin(notified.orderId, { reason: 'seller out of stock' });
+await settleBackground();
 assert.match(pushes.at(-1).message.body, /cancelled by IrriKart/);
 const centre = await notifications.listMine(user.id, { page: 1, limit: 5 });
 assert.deepEqual(centre.items.slice(0, 2).map((n) => n.type), ['ORDER_CANCELLED', 'ORDER_CONFIRMED']);
@@ -569,5 +572,6 @@ await admin.removeStaff(staff.id);
 assert.equal((await prisma.user.findUnique({ where: { id: staff.id } })).role, 'CUSTOMER');
 
 console.log('order flows: OK');
+await settleBackground();
 await prisma.$disconnect();
 process.exit(0);

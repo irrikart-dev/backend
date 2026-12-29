@@ -65,11 +65,16 @@ export async function getCart(userId) {
   return toCartDto(cart);
 }
 
+export async function addItem(userId, item) {
+  await addLine(userId, item);
+  return getCart(userId);
+}
+
 /**
- * `clamp` (used by merge/reorder) trims the quantity to what the per-product limit still
- * allows instead of refusing the whole line.
+ * Adds one line without reading the cart back. `clamp` (used by merge/reorder) trims
+ * the quantity to what the per-product limit still allows instead of refusing the line.
  */
-export async function addItem(userId, { variantId, quantity }, { clamp = false } = {}) {
+async function addLine(userId, { variantId, quantity }, { clamp = false } = {}) {
   const variant = await repository.findVariantById(variantId);
   if (!variant) throw new NotFoundError('Product variant not found');
   assertPurchasable(variant);
@@ -115,8 +120,6 @@ export async function addItem(userId, { variantId, quantity }, { clamp = false }
   }
 
   if (!cart.vendorId) await repository.setCartVendor(cart.id, newVendorId);
-
-  return getCart(userId);
 }
 
 export async function updateItemQuantity(userId, itemId, quantity) {
@@ -168,7 +171,7 @@ export async function mergeItems(userId, items) {
   const skipped = [];
   for (const { variantId, quantity } of items) {
     try {
-      await addItem(userId, { variantId, quantity }, { clamp: true });
+      await addLine(userId, { variantId, quantity }, { clamp: true });
     } catch (err) {
       if (!(err instanceof AppError)) throw err;
       skipped.push({ variantId, quantity, reason: err.message });
